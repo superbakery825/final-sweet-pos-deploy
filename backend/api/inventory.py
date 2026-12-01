@@ -1,0 +1,324 @@
+from fastapi import APIRouter, Depends, HTTPException, Request
+from sqlalchemy.orm import Session
+from sqlalchemy.exc import IntegrityError
+from typing import List, Optional, Dict, Any
+from decimal import Decimal
+from backend.database import get_db
+from backend import models, schemas
+from backend.api.auth import require_admin, get_current_user
+from backend.security.audit import record_audit_log
+from pydantic import BaseModel, Field, AliasChoices, ConfigDict, field_validator
+
+router = APIRouter(tags=["Inventory"])
+
+# ---- Categories ----
+
+@router.get("/categories", response_model=List[schemas.Category])
+def get_categories(db: Session = Depends(get_db)):
+    return db.query(models.Category).all()
+
+@router.post("/categories", response_model=schemas.Category)
+def create_category(category: schemas.CategoryCreate, db: Session = Depends(get_db)):
+    db_category = models.Category(**category.model_dump())
+    db.add(db_category)
+    db.commit()
+    db.refresh(db_category)
+    return db_category
+
+@router.put("/categories/{category_id}", response_model=schemas.Category)
+def update_category(category_id: int, category: schemas.CategoryUpdate, db: Session = Depends(get_db)):
+    db_category = db.query(models.Category).filter(models.Category.id == category_id).first()
+    if not db_category:
+        raise HTTPException(status_code=404, detail="Category not found")
+    for k, v in category.model_dump(exclude_unset=True).items():
+        setattr(db_category, k, v)
+    db.commit()
+    db.refresh(db_category)
+    return db_category
+
+@router.delete("/categories/{category_id}", dependencies=[Depends(require_admin)])
+def delete_category(category_id: int, db: Session = Depends(get_db)):
+    db_category = db.query(models.Category).filter(models.Category.id == category_id).first()
+    if not db_category:
+        raise HTTPException(status_code=404, detail="Category not found")
+    db.delete(db_category)
+    db.commit()
+    return {"ok": True}
+
+# ---- Manufacturers ----
+
+@router.get("/manufacturers", response_model=List[schemas.Manufacturer])
+def get_manufacturers(db: Session = Depends(get_db)):
+    return db.query(models.Manufacturer).all()
+
+@router.post("/manufacturers", response_model=schemas.Manufacturer)
+def create_manufacturer(manufacturer: schemas.ManufacturerCreate, db: Session = Depends(get_db)):
+    db_manufacturer = models.Manufacturer(**manufacturer.model_dump())
+    db.add(db_manufacturer)
+    db.commit()
+    db.refresh(db_manufacturer)
+    return db_manufacturer
+
+@router.put("/manufacturers/{manufacturer_id}", response_model=schemas.Manufacturer)
+def update_manufacturer(manufacturer_id: int, manufacturer: schemas.ManufacturerUpdate, db: Session = Depends(get_db)):
+    db_manufacturer = db.query(models.Manufacturer).filter(models.Manufacturer.id == manufacturer_id).first()
+    if not db_manufacturer:
+        raise HTTPException(status_code=404, detail="Manufacturer not found")
+    for k, v in manufacturer.model_dump(exclude_unset=True).items():
+        setattr(db_manufacturer, k, v)
+    db.commit()
+    db.refresh(db_manufacturer)
+    return db_manufacturer
+
+@router.delete("/manufacturers/{manufacturer_id}", dependencies=[Depends(require_admin)])
+def delete_manufacturer(manufacturer_id: int, db: Session = Depends(get_db)):
+    db_manufacturer = db.query(models.Manufacturer).filter(models.Manufacturer.id == manufacturer_id).first()
+    if not db_manufacturer:
+        raise HTTPException(status_code=404, detail="Manufacturer not found")
+    db.delete(db_manufacturer)
+    db.commit()
+    return {"ok": True}
+
+# ---- Price Groups ----
+
+@router.get("/price-groups", response_model=List[schemas.PriceGroup])
+def get_price_groups(db: Session = Depends(get_db)):
+    return db.query(models.PriceGroup).all()
+
+@router.post("/price-groups", response_model=schemas.PriceGroup)
+def create_price_group(price_group: schemas.PriceGroupCreate, db: Session = Depends(get_db)):
+    db_price_group = models.PriceGroup(**price_group.model_dump())
+    db.add(db_price_group)
+    db.commit()
+    db.refresh(db_price_group)
+    return db_price_group
+
+@router.put("/price-groups/{price_group_id}", response_model=schemas.PriceGroup)
+def update_price_group(price_group_id: int, price_group: schemas.PriceGroupUpdate, db: Session = Depends(get_db)):
+    db_price_group = db.query(models.PriceGroup).filter(models.PriceGroup.id == price_group_id).first()
+    if not db_price_group:
+        raise HTTPException(status_code=404, detail="Price Group not found")
+    for k, v in price_group.model_dump(exclude_unset=True).items():
+        setattr(db_price_group, k, v)
+    db.commit()
+    db.refresh(db_price_group)
+    return db_price_group
+
+@router.delete("/price-groups/{price_group_id}", dependencies=[Depends(require_admin)])
+def delete_price_group(price_group_id: int, db: Session = Depends(get_db)):
+    db_price_group = db.query(models.PriceGroup).filter(models.PriceGroup.id == price_group_id).first()
+    if not db_price_group:
+        raise HTTPException(status_code=404, detail="Price Group not found")
+    db.delete(db_price_group)
+    db.commit()
+    return {"ok": True}
+
+
+# ---- Items ----
+class ItemPriceInput(BaseModel):
+    price_group_id: int = Field(..., validation_alias=AliasChoices('price_group_id', 'priceGroupId'))
+    price: Decimal
+    model_config = ConfigDict(populate_by_name=True, from_attributes=True)
+
+    @field_validator("price", mode="before")
+    @classmethod
+    def clean_price(cls, v):
+        if v is None or v == "":
+            return Decimal('0')
+        return Decimal(str(v))
+
+class ItemCreateWithPrices(schemas.ItemCreate):
+    prices: Optional[List[ItemPriceInput]] = None
+
+class ItemUpdateWithPrices(schemas.ItemUpdate):
+    prices: Optional[List[ItemPriceInput]] = None
+
+def serialize_item(item: models.Item) -> Dict[str, Any]:
+    prices = []
+    if item.prices:
+        for p in item.prices:
+            p_val = float(p.price) if p.price is not None else 0.0
+            prices.append({
+                "id": p.id,
+                "item_id": p.item_id,
+                "itemId": p.item_id,
+                "price_group_id": p.price_group_id,
+                "priceGroupId": p.price_group_id,
+                "price": p_val,
+            })
+
+    cost_val = float(item.cost_price) if item.cost_price is not None else 0.0
+    sp1_val = float(item.sale_price_1) if item.sale_price_1 is not None else 0.0
+    sp2_val = float(item.sale_price_2) if item.sale_price_2 is not None else 0.0
+    sp3_val = float(item.sale_price_3) if item.sale_price_3 is not None else 0.0
+    sp4_val = float(item.sale_price_4) if item.sale_price_4 is not None else 0.0
+    stock_val = float(item.stock) if item.stock is not None else 0.0
+    rate_val = float(item.primary_purchase_rate) if item.primary_purchase_rate is not None else 0.0
+    exp_val = item.expiry_date.isoformat() if item.expiry_date else None
+
+    return {
+        "id": item.id,
+        "name": item.name,
+        "name_urdu": item.name_urdu or "",
+        "nameUrdu": item.name_urdu or "",
+        "barcode": item.barcode,
+        "category_id": item.category_id,
+        "categoryId": item.category_id,
+        "manufacturer_id": item.manufacturer_id,
+        "manufacturerId": item.manufacturer_id,
+        "category_name": item.category_name,
+        "categoryName": item.category_name,
+        "manufacturer_name": item.manufacturer_name,
+        "manufacturerName": item.manufacturer_name,
+        "cost_price": cost_val,
+        "costPrice": cost_val,
+        "sale_price_1": sp1_val,
+        "salePrice1": sp1_val,
+        "sale_price_2": sp2_val,
+        "salePrice2": sp2_val,
+        "sale_price_3": sp3_val,
+        "salePrice3": sp3_val,
+        "sale_price_4": sp4_val,
+        "salePrice4": sp4_val,
+        "stock": stock_val,
+        "primary_unit": item.primary_unit,
+        "primaryUnit": item.primary_unit,
+        "secondary_unit": item.secondary_unit,
+        "secondaryUnit": item.secondary_unit,
+        "primary_purchase_rate": rate_val,
+        "primaryPurchaseRate": rate_val,
+        "units_in_primary": item.units_in_primary or 1,
+        "unitsInPrimary": item.units_in_primary or 1,
+        "reorder_level": item.reorder_level or 0,
+        "reorderLevel": item.reorder_level or 0,
+        "expiry_date": exp_val,
+        "expiryDate": exp_val,
+        "is_active": item.is_active,
+        "isActive": item.is_active,
+        "prices": prices,
+    }
+
+@router.get("/items")
+def get_items(db: Session = Depends(get_db)):
+    from sqlalchemy.orm import selectinload
+    items = (
+        db.query(models.Item)
+        .options(selectinload(models.Item.prices))
+        .filter(models.Item.is_active == True)
+        .order_by(models.Item.name)
+        .all()
+    )
+    return [serialize_item(item) for item in items]
+
+@router.get("/items/{item_id}")
+def get_item(item_id: int, db: Session = Depends(get_db)):
+    db_item = db.query(models.Item).filter(models.Item.id == item_id).first()
+    if not db_item:
+        raise HTTPException(status_code=404, detail="Item not found")
+    return serialize_item(db_item)
+
+@router.post("/items", status_code=201)
+def create_item(item_data: ItemCreateWithPrices, db: Session = Depends(get_db)):
+    item_dict = item_data.model_dump(exclude={"prices"})
+    
+    # Simple name normalization as in original code
+    if "name" in item_dict and item_dict["name"]:
+        item_dict["name"] = " ".join(item_dict["name"].split())
+        
+    db_item = models.Item(**item_dict)
+    
+    try:
+        db.add(db_item)
+        db.flush()
+        if item_data.prices:
+            for p in item_data.prices:
+                db_price = models.ItemPrice(
+                    item_id=db_item.id,
+                    price_group_id=p.price_group_id,
+                    price=p.price
+                )
+                db.add(db_price)
+        db.commit()
+        db.refresh(db_item)
+    except IntegrityError as e:
+        db.rollback()
+        err_msg = str(e.orig).lower() if hasattr(e, 'orig') else str(e).lower()
+        if "barcode" in err_msg:
+            raise HTTPException(status_code=409, detail="An entry with this barcode already exists.")
+        raise HTTPException(status_code=409, detail="An entry with this name already exists. Please use a unique name.")
+
+    return serialize_item(db_item)
+
+@router.put("/items/{item_id}")
+def update_item(item_id: int, item_data: ItemUpdateWithPrices, db: Session = Depends(get_db)):
+    from backend.services.financial_service import d2
+    db_item = db.query(models.Item).filter(models.Item.id == item_id).with_for_update().first()
+    if not db_item:
+        raise HTTPException(status_code=404, detail="Item not found")
+
+    old_stock = d2(db_item.stock)
+    item_dict = item_data.model_dump(exclude_unset=True, exclude={"prices"})
+    if "name" in item_dict and item_dict["name"]:
+        item_dict["name"] = " ".join(item_dict["name"].split())
+
+    for k, v in item_dict.items():
+        setattr(db_item, k, v)
+
+    new_stock = d2(db_item.stock)
+    if new_stock != old_stock:
+        db.add(models.InventoryMovement(
+            item_id=db_item.id,
+            quantity_delta=new_stock - old_stock,
+            stock_before=old_stock,
+            stock_after=new_stock,
+            movement_type="MANUAL_ADJUST",
+            reference_type="item",
+            reference_id=db_item.id,
+        ))
+
+    if item_data.prices is not None:
+        db.query(models.ItemPrice).filter(models.ItemPrice.item_id == item_id).delete()
+        for p in item_data.prices:
+            db_price = models.ItemPrice(
+                item_id=item_id,
+                price_group_id=p.price_group_id,
+                price=p.price
+            )
+            db.add(db_price)
+
+    try:
+        db.commit()
+    except IntegrityError as e:
+        db.rollback()
+        err_msg = str(e.orig).lower() if hasattr(e, 'orig') else str(e).lower()
+        if "barcode" in err_msg:
+            raise HTTPException(status_code=409, detail="An entry with this barcode already exists.")
+        raise HTTPException(status_code=409, detail="An entry with this name already exists. Please use a unique name.")
+
+    db.refresh(db_item)
+    return serialize_item(db_item)
+
+@router.delete("/items/{item_id}", dependencies=[Depends(require_admin)])
+def delete_item(item_id: int, request: Request = None, db: Session = Depends(get_db)):
+    acting_user = get_current_user(request, db) if request else None
+    db_item = db.query(models.Item).filter(models.Item.id == item_id).first()
+    if not db_item:
+        raise HTTPException(status_code=404, detail="Item not found")
+    
+    prev_state = serialize_item(db_item)
+    db_item.is_active = False
+
+    record_audit_log(
+        db=db,
+        operation_type="DEACTIVATE",
+        record_type="item",
+        record_id=item_id,
+        acting_user=acting_user,
+        previous_state=prev_state,
+        financial_impact=float(db_item.cost_price or 0) * float(db_item.stock or 0),
+        outcome="SUCCESS",
+        reason="Admin deactivated inventory item; sales and purchase records preserved",
+        client_ip=request.client.host if request and request.client else None
+    )
+    db.commit()
+    return {"ok": True, "message": "Item soft-deleted"}

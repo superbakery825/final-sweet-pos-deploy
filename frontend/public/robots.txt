@@ -1,0 +1,25 @@
+User-agent: *
+Allow: /
+
+# SUPER BAKERY is a private, authentication-gated workspace.
+Disallow: /api/
+Disallow: /sale-entry
+Disallow: /items
+Disallow: /customers
+Disallow: /sale-history
+Disallow: /employees
+Disallow: /employee-history
+Disallow: /employee-payment
+Disallow: /vendors
+Disallow: /purchase-entry
+Disallow: /purchase-history
+Disallow: /bank-accounts
+Disallow: /receive
+Disallow: /payment
+Disallow: /expenses
+Disallow: /cashbook
+Disallow: /order-sheet
+Disallow: /reports
+Disallow: /notifications
+Disallow: /settings
+Disallow: /user-management

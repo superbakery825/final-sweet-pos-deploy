@@ -1,0 +1,23 @@
+[Unit]
+Description=Sweet POS FastAPI Backend Service
+After=network.target postgresql.service
+Wants=postgresql.service
+
+[Service]
+Type=simple
+User=pos_app
+Group=pos_app
+WorkingDirectory=/var/www/pos
+EnvironmentFile=/var/www/pos/.env
+ExecStart=/var/www/pos/venv/bin/uvicorn backend.main:app --host 127.0.0.1 --port 8000 --workers 4 --proxy-headers
+Restart=always
+RestartSec=5s
+
+# Security Sandbox Parameters
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target
