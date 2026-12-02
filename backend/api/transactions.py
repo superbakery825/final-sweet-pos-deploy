@@ -13,6 +13,7 @@ from backend.database import get_db
 from backend import models, schemas
 from backend.api.auth import require_admin, get_current_user, require_current_user
 from backend.security.audit import record_audit_log
+from backend.services.financial_service import record_inventory_movement
 from sqlalchemy.orm import selectinload, joinedload
 
 logger = logging.getLogger(__name__)
