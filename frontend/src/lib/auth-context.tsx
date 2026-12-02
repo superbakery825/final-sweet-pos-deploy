@@ -491,6 +491,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           channelRef.current.postMessage({ type: "LOGOUT" });
         }
         setUser(null);
+        import("@/lib/queryClient").then(({ queryClient }) => queryClient.clear()).catch(() => {});
       },
     }),
     [loading, user]
@@ -541,7 +542,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             <AlertDialogCancel
               onClick={async () => {
                 await getJson("/api/auth/logout", { method: "POST" });
+                if (channelRef.current) {
+                  channelRef.current.postMessage({ type: "LOGOUT" });
+                }
                 setUser(null);
+                import("@/lib/queryClient").then(({ queryClient }) => queryClient.clear()).catch(() => {});
               }}
               className="text-slate-600 hover:bg-slate-100"
             >

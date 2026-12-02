@@ -356,28 +356,6 @@ def create_sale_return(data: Dict[str, Any], db: Session = Depends(get_db)):
                 vendor_id=vendor_id
             )
             db.add(ft_credit)
-        elif not has_explicit_paid and not customer_id and not vendor_id:
-            # Fallback for walk-in if no cash/bank specified: default cash payout
-            cash = db.query(models.CashBalance).with_for_update().first()
-            if not cash:
-                cash = models.CashBalance(balance=0)
-                db.add(cash)
-                db.flush()
-            cash.balance = round2(cash.balance) - total_amount
-            db_return.cash_paid = total_amount
-            db_return.refund_method = "cash"
-
-            ft_cash = models.FinancialTransaction(
-                account_type="cash",
-                transaction_type="sale_return",
-                amount=total_amount,
-                description=f"Sale return #{db_return.id} cash payout: {notes}",
-                reference_id=db_return.id,
-                reference_type="sale_return",
-                customer_id=customer_id,
-                vendor_id=vendor_id
-            )
-            db.add(ft_cash)
 
         db.commit()
         db.refresh(db_return)
@@ -616,28 +594,6 @@ def create_purchase_return(data: Dict[str, Any], db: Session = Depends(get_db)):
                 customer_id=customer_id
             )
             db.add(ft_credit)
-        elif not has_explicit_paid and not vendor_id and not customer_id:
-            # Fallback for walk-in if no cash/bank specified: default cash receipt
-            cash = db.query(models.CashBalance).with_for_update().first()
-            if not cash:
-                cash = models.CashBalance(balance=0)
-                db.add(cash)
-                db.flush()
-            cash.balance = round2(cash.balance) + total_amount
-            db_return.cash_paid = total_amount
-            db_return.refund_method = "cash"
-
-            ft_cash = models.FinancialTransaction(
-                account_type="cash",
-                transaction_type="purchase_return",
-                amount=total_amount,
-                description=f"Purchase return #{db_return.id} cash received: {notes}".strip(),
-                reference_id=db_return.id,
-                reference_type="purchase_return",
-                vendor_id=vendor_id,
-                customer_id=customer_id
-            )
-            db.add(ft_cash)
 
         db.commit()
         db.refresh(db_return)

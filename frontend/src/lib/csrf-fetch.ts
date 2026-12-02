@@ -62,23 +62,23 @@ export function installCsrfFetchInterceptor(): void {
 
     const urlStr = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
 
-    // Ensure session cookies are always sent with same-origin / POS API requests
-    if (options.credentials === undefined) {
-      let isSameOrigin = urlStr.startsWith("/api");
-      if (!isSameOrigin && typeof window !== "undefined") {
-        try {
-          isSameOrigin = new URL(urlStr, window.location.origin).origin === window.location.origin;
-        } catch {
-          isSameOrigin = false;
-        }
-      }
-      if (isSameOrigin) {
-        options.credentials = "include";
+    // Determine whether the request targets our own origin
+    let isSameOrigin = urlStr.startsWith("/api");
+    if (!isSameOrigin && typeof window !== "undefined") {
+      try {
+        isSameOrigin = new URL(urlStr, window.location.origin).origin === window.location.origin;
+      } catch {
+        isSameOrigin = false;
       }
     }
 
-    // Attach CSRF header on mutating requests
-    if (["POST", "PUT", "PATCH", "DELETE"].includes(method)) {
+    // Ensure session cookies are always sent with same-origin / POS API requests
+    if (options.credentials === undefined && isSameOrigin) {
+      options.credentials = "include";
+    }
+
+    // Attach CSRF header only on same-origin mutating requests
+    if (isSameOrigin && ["POST", "PUT", "PATCH", "DELETE"].includes(method)) {
       // Don't intercept public or auth login/setup/csrf-token endpoints
       const isCsrfExempt = urlStr.includes("/api/auth/login") || 
                            urlStr.includes("/api/auth/setup") || 

@@ -1210,9 +1210,9 @@ def update_vendor(
                 operation_type="BALANCE_ADJUST",
                 record_type="vendor",
                 record_id=db_vendor.id,
-                user=current_user,
+                acting_user=current_user,
                 financial_impact=float(target_pending - old_pending),
-                previous_values={"pending_balance": float(old_pending), "opening_balance": float(db_vendor.opening_balance or 0)},
+                previous_state={"pending_balance": float(old_pending), "opening_balance": float(db_vendor.opening_balance or 0)},
                 client_ip=get_client_ip(request) if request else None,
             )
 
