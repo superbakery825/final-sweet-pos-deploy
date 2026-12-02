@@ -254,12 +254,12 @@ def get_cookie_security() -> Dict[str, Any]:
     env = (os.getenv("ENVIRONMENT") or "development").strip().lower()
     is_explicit_local_dev = env in ("development", "dev", "test", "local")
 
-    # In production/staging, Secure is non-negotiably True
+    # Default to Secure=True in production/staging and False in local dev
     secure_flag = not is_explicit_local_dev
 
-    # Only allow SECURE_COOKIES override in explicit local dev; production/staging stays Secure=True
+    # Allow explicit SECURE_COOKIES override (e.g. SECURE_COOKIES=false for HTTP-only IP deployments)
     env_secure_override = os.getenv("SECURE_COOKIES")
-    if is_explicit_local_dev and env_secure_override is not None:
+    if env_secure_override is not None and env_secure_override.strip() != "":
         secure_flag = env_secure_override.strip().lower() in ("true", "1", "yes")
 
     return {
