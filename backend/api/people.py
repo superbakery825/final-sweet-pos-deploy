@@ -24,6 +24,13 @@ def round2(value):
         return Decimal('0.00')
     return Decimal(str(value)).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
 
+def _to_naive_dt(dt: Optional[datetime]) -> datetime:
+    if dt is None:
+        return datetime.min
+    if isinstance(dt, datetime) and dt.tzinfo is not None:
+        return dt.replace(tzinfo=None)
+    return dt
+
 def handle_integrity_error(e: IntegrityError):
     err_str = str(e.orig).lower() if hasattr(e, 'orig') else str(e).lower()
     if "unique" in err_str:
@@ -950,7 +957,7 @@ def get_customer_statement(
             "isReturn": False
         })
 
-    all_events.sort(key=lambda x: (x["raw_date"], x["id"]))
+    all_events.sort(key=lambda x: (_to_naive_dt(x["raw_date"]), x["id"]))
 
     start_dt = None
     if isinstance(start_date, str) and start_date.strip():
@@ -971,7 +978,7 @@ def get_customer_statement(
 
     # First pass: calculate opening balance from customer base opening_balance + all events prior to start_dt
     for tx in all_events:
-        tx_dt = tx["raw_date"]
+        tx_dt = _to_naive_dt(tx["raw_date"])
         debit_d = round2(tx["debit"])
         credit_d = round2(tx["credit"])
         net_d = debit_d - credit_d
@@ -981,7 +988,7 @@ def get_customer_statement(
     # Second pass: calculate running balance starting from opening balance for period transactions
     current_balance = opening_balance
     for tx in all_events:
-        tx_dt = tx["raw_date"]
+        tx_dt = _to_naive_dt(tx["raw_date"])
         if start_dt and tx_dt < start_dt:
             continue
         if end_dt and tx_dt > end_dt:
@@ -1732,7 +1739,7 @@ def get_vendor_statement(
             "isReturn": False
         })
 
-    all_events.sort(key=lambda x: (x["raw_date"], x["id"]))
+    all_events.sort(key=lambda x: (_to_naive_dt(x["raw_date"]), x["id"]))
 
     start_dt = None
     if isinstance(start_date, str) and start_date.strip():
@@ -1753,7 +1760,7 @@ def get_vendor_statement(
 
     # First pass: calculate opening balance from vendor base opening_balance + all events prior to start_dt
     for tx in all_events:
-        tx_dt = tx["raw_date"]
+        tx_dt = _to_naive_dt(tx["raw_date"])
         debit_d = round2(tx["debit"])
         credit_d = round2(tx["credit"])
         net_d = debit_d - credit_d
@@ -1763,7 +1770,7 @@ def get_vendor_statement(
     # Second pass: calculate running balance starting from opening balance for period transactions
     current_balance = opening_balance
     for tx in all_events:
-        tx_dt = tx["raw_date"]
+        tx_dt = _to_naive_dt(tx["raw_date"])
         if start_dt and tx_dt < start_dt:
             continue
         if end_dt and tx_dt > end_dt:
