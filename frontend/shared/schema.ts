@@ -420,7 +420,11 @@ export const salariesRelations = relations(salaries, ({ one }) => ({
 
 // === ZOD SCHEMAS ===
 
-export const insertEmployeeSchema = createInsertSchema(employees).omit({ id: true });
+export const insertEmployeeSchema = createInsertSchema(employees)
+  .omit({ id: true })
+  .extend({
+    name: z.string().trim().min(1, "Employee name is required"),
+  });
 export const insertAttendanceSchema = createInsertSchema(attendance).omit({ id: true });
 export const insertSalarySchema = createInsertSchema(salaries).omit({ id: true, paymentDate: true });
 

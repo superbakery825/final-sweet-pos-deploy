@@ -884,6 +884,29 @@ class EmployeeBase(BaseModel):
 
     model_config = ConfigDict(populate_by_name=True, from_attributes=True)
 
+    @field_validator("name", mode="before")
+    @classmethod
+    def clean_employee_name(cls, v):
+        if v is None or not str(v).strip():
+            raise ValueError("Employee name is required.")
+        return str(v).strip()
+
+    @field_validator("previous_balance", "salary", mode="before")
+    @classmethod
+    def clean_employee_decimals(cls, v):
+        if v is None or (isinstance(v, str) and not v.strip()):
+            return Decimal('0')
+        return Decimal(str(v).strip())
+
+    @field_validator("joining_date", "relieving_date", mode="before")
+    @classmethod
+    def clean_employee_dates(cls, v):
+        if v is None or (isinstance(v, str) and not v.strip()):
+            return None
+        if isinstance(v, str) and len(v.strip()) >= 10:
+            return v.strip()[:10]
+        return v
+
 class EmployeeCreate(EmployeeBase):
     pass
 
@@ -902,6 +925,33 @@ class EmployeeUpdate(BaseModel):
     effective_date: Optional[date] = Field(None, validation_alias=AliasChoices("effective_date", "effectiveDate"))
 
     model_config = ConfigDict(populate_by_name=True, from_attributes=True)
+
+    @field_validator("name", mode="before")
+    @classmethod
+    def clean_update_name(cls, v):
+        if v is None:
+            return None
+        if not str(v).strip():
+            raise ValueError("Employee name cannot be empty.")
+        return str(v).strip()
+
+    @field_validator("previous_balance", "salary", mode="before")
+    @classmethod
+    def clean_update_decimals(cls, v):
+        if v is None:
+            return None
+        if isinstance(v, str) and not v.strip():
+            return Decimal('0')
+        return Decimal(str(v).strip())
+
+    @field_validator("joining_date", "relieving_date", "effective_date", mode="before")
+    @classmethod
+    def clean_update_dates(cls, v):
+        if v is None or (isinstance(v, str) and not v.strip()):
+            return None
+        if isinstance(v, str) and len(v.strip()) >= 10:
+            return v.strip()[:10]
+        return v
 
 class Employee(EmployeeBase):
     id: int

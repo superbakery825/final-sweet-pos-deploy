@@ -56,10 +56,17 @@ export default function EmployeeManagement() {
 
   const addEmployeeMutation = useMutation({
     mutationFn: async (data: InsertEmployee) => {
-      const r = await fetch("/api/employees", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data), credentials: "include" });
-      const json = await r.json();
-      if (!r.ok) throw new Error(json.message || "Failed to add employee");
-      return json;
+      const payload = {
+        ...data,
+        name: (data.name || "").trim(),
+        cnic_number: data.cnicNumber || null,
+        previousBalance: String(data.previousBalance ?? "").trim() || "0",
+        salary: String(data.salary ?? "").trim() || "0",
+        joiningDate: data.joiningDate && String(data.joiningDate).trim() ? String(data.joiningDate).trim() : null,
+        relievingDate: data.relievingDate && String(data.relievingDate).trim() ? String(data.relievingDate).trim() : null,
+      };
+      const r = await apiRequest("POST", "/api/employees", payload);
+      return r.json();
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/employees"] });
@@ -83,10 +90,16 @@ export default function EmployeeManagement() {
 
   const updateEmployeeMutation = useMutation({
     mutationFn: async ({ id, data }: { id: number; data: Partial<InsertEmployee> }) => {
-      const r = await fetch(`/api/employees/${id}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data), credentials: "include" });
-      const json = await r.json();
-      if (!r.ok) throw new Error(json.message || "Failed to update employee");
-      return json;
+      const payload = {
+        ...data,
+        ...(data.name !== undefined ? { name: String(data.name).trim() } : {}),
+        ...(data.previousBalance !== undefined ? { previousBalance: String(data.previousBalance ?? "").trim() || "0" } : {}),
+        ...(data.salary !== undefined ? { salary: String(data.salary ?? "").trim() || "0" } : {}),
+        ...(data.joiningDate !== undefined ? { joiningDate: data.joiningDate && String(data.joiningDate).trim() ? String(data.joiningDate).trim() : null } : {}),
+        ...(data.relievingDate !== undefined ? { relievingDate: data.relievingDate && String(data.relievingDate).trim() ? String(data.relievingDate).trim() : null } : {}),
+      };
+      const r = await apiRequest("PUT", `/api/employees/${id}`, payload);
+      return r.json();
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/employees"] });
@@ -132,7 +145,7 @@ export default function EmployeeManagement() {
 
   const employeeForm = useForm<InsertEmployee>({
     resolver: zodResolver(insertEmployeeSchema),
-    defaultValues: { name: "", designation: "", phone: "", cnicNumber: "", salary: "0", status: "active", joiningDate: format(new Date(), "yyyy-MM-dd") },
+    defaultValues: { name: "", designation: "", phone: "", cnicNumber: "", address: "", previousBalance: "0", salary: "0", status: "active", joiningDate: format(new Date(), "yyyy-MM-dd") },
   });
 
   const openPayDialog = (emp: Employee) => {
