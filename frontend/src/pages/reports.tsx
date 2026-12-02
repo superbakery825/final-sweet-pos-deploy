@@ -215,6 +215,10 @@ export default function ReportsPage() {
   const filteredSaleInvoiceItems = saleInvoiceItems.filter((row) =>
     row.itemName.toLowerCase().includes(saleItemSearch.toLowerCase())
   );
+  const totalSaleItemQuantity = filteredSaleInvoiceItems.reduce(
+    (sum, row) => sum + (Number(row.quantity) || 0),
+    0
+  );
   const filteredPurchaseInvoiceItems = purchaseInvoiceItems.filter((row) =>
     row.itemName.toLowerCase().includes(purchaseItemSearch.toLowerCase())
   );
@@ -301,15 +305,28 @@ export default function ReportsPage() {
               <Card>
                 <CardHeader><CardTitle>Items in Sale Invoices</CardTitle></CardHeader>
                 <CardContent className="overflow-x-auto">
-                  <div className="relative mb-4 max-w-md">
-                    <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-                    <Input
-                      value={saleItemSearch}
-                      onChange={(event) => setSaleItemSearch(event.target.value)}
-                      placeholder="Search item name..."
-                      className="pl-9"
-                      data-testid="input-search-sale-invoice-item"
-                    />
+                  <div className="mb-4 flex flex-wrap items-center justify-between gap-4">
+                    <div className="relative w-full max-w-md">
+                      <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+                      <Input
+                        value={saleItemSearch}
+                        onChange={(event) => setSaleItemSearch(event.target.value)}
+                        placeholder="Search item name..."
+                        className="pl-9"
+                        data-testid="input-search-sale-invoice-item"
+                      />
+                    </div>
+                    <div
+                      className="flex items-center gap-2 rounded-lg border bg-muted/40 px-4 py-2 text-sm"
+                      data-testid="sale-invoice-items-total-qty"
+                    >
+                      <span className="text-muted-foreground">
+                        {saleItemSearch.trim() ? `Total Qty ("${saleItemSearch.trim()}"):` : "Total Quantity (All Items):"}
+                      </span>
+                      <span className="text-base font-semibold tabular-nums">
+                        {Number(totalSaleItemQuantity.toFixed(4)).toLocaleString()}
+                      </span>
+                    </div>
                   </div>
                   <Table>
                     <TableHeader><TableRow><TableHead>Date</TableHead><TableHead>Invoice #</TableHead><TableHead>Item</TableHead><TableHead className="text-right">Qty</TableHead><TableHead className="text-right">Rate</TableHead><TableHead className="text-right">Total</TableHead><TableHead>Sold To</TableHead><TableHead>Type</TableHead></TableRow></TableHeader>
