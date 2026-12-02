@@ -537,7 +537,7 @@ def create_finance_journal(data: Dict[str, Any], db: Session = Depends(get_db)):
         bank_account_id=bank_account_id if account_type == "bank" else None,
         transaction_type="journal_entry",
         entry_side=entry_type,
-        amount=amount if entry_type == "debit" else -amount,
+        amount=amount,
         notes=f"{entry_type.upper()}: {description}{ref_note}".strip(),
         description=f"Journal {entry_type.upper()}: {description}{ref_note}".strip(),
         reference_id=ref_id,
