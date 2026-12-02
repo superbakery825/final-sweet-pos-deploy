@@ -2153,17 +2153,22 @@ def get_payroll_summary(
     att_records = att_query.all()
 
     total_presents = sum(1 for a in att_records if a.status == "present")
+    total_half_days = sum(1 for a in att_records if a.status == "half_day")
     total_absents = sum(1 for a in att_records if a.status == "absent")
-    total_working_days = total_presents if att_records else 0
+    total_working_days = float(total_presents + (total_half_days * 0.5)) if att_records else 0
 
     # Compute earned salary day by day using the active rate on each attendance date
     earned_salary_raw = Decimal("0.00")
     for a in att_records:
-        if a.status == "present":
+        if a.status in ("present", "half_day"):
             a_d = a.date
             if isinstance(a_d, datetime):
                 a_d = a_d.date()
-            earned_salary_raw += get_daily_rate_for_date(a_d, salary_history, monthly_salary)
+            day_rate = get_daily_rate_for_date(a_d, salary_history, monthly_salary)
+            if a.status == "half_day":
+                earned_salary_raw += day_rate / Decimal("2")
+            else:
+                earned_salary_raw += day_rate
     earned_salary = round2(earned_salary_raw)
 
     # Current period payments
@@ -2178,7 +2183,7 @@ def get_payroll_summary(
 
     # Prior period attendance and payments (before start_date)
     prior_payments = Decimal("0.00")
-    prior_presents = 0
+    prior_working_days = Decimal("0")
     prior_earned_raw = Decimal("0.00")
     if start_date:
         prior_sal_query = db.query(Salary).filter(
@@ -2195,12 +2200,17 @@ def get_payroll_summary(
         
         prior_records = prior_att_query.all()
         for a in prior_records:
-            if a.status == "present":
-                prior_presents += 1
+            if a.status in ("present", "half_day"):
                 a_d = a.date
                 if isinstance(a_d, datetime):
                     a_d = a_d.date()
-                prior_earned_raw += get_daily_rate_for_date(a_d, salary_history, monthly_salary)
+                day_rate = get_daily_rate_for_date(a_d, salary_history, monthly_salary)
+                if a.status == "half_day":
+                    prior_working_days += Decimal("0.5")
+                    prior_earned_raw += day_rate / Decimal("2")
+                else:
+                    prior_working_days += Decimal("1")
+                    prior_earned_raw += day_rate
 
     prior_earned_salary = round2(prior_earned_raw)
     opening_balance = round2(round2(emp.previous_balance or 0) + prior_earned_salary - prior_payments)
@@ -2222,6 +2232,7 @@ def get_payroll_summary(
         "totalWorkingDays": total_working_days,
         "totalEligibleDays": len(att_records),
         "totalPresents": total_presents,
+        "totalHalfDays": total_half_days,
         "totalAbsents": total_absents,
         "monthlySalary": float(monthly_salary),
         "dailySalary": float(round2(daily_rate)),
@@ -2229,7 +2240,7 @@ def get_payroll_summary(
         "partialWithdrawals": float(partial_withdrawals),
         "priorEarnedSalary": float(prior_earned_salary),
         "priorPayments": float(prior_payments),
-        "priorWorkingDays": prior_presents,
+        "priorWorkingDays": float(prior_working_days),
         "previousBalance": float(round2(emp.previous_balance or 0)),
         "openingBalance": float(opening_balance),
         "openingBalanceType": opening_balance_type,
@@ -2297,6 +2308,9 @@ def create_attendance(attendance: Union[AttendanceCreate, List[AttendanceCreate]
         elif not d_val:
             d_val = datetime.now().date()
 
+        if d_val > date.today():
+            raise HTTPException(status_code=400, detail="Cannot mark attendance for future dates")
+
         existing = db.query(Attendance).filter(
             Attendance.employee_id == item.employee_id,
             Attendance.date == d_val
@@ -2304,11 +2318,11 @@ def create_attendance(attendance: Union[AttendanceCreate, List[AttendanceCreate]
 
         status_str = (item.status or "").strip().lower()
 
-        if not status_str:
-            # Cleared attendance
-            if existing:
-                db.delete(existing)
-            continue
+        if status_str not in ("present", "absent", "half_day"):
+            raise HTTPException(
+                status_code=400,
+                detail="Attendance status must be 'present', 'absent', or 'half_day' (blank is not allowed)"
+            )
 
         if existing:
             existing.status = status_str

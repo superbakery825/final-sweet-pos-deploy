@@ -18,7 +18,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { UserPlus, Save, Banknote, Pencil, History, Search, X, Trash2 } from "lucide-react";
 import { format, parseISO, startOfMonth, endOfMonth, eachDayOfInterval } from "date-fns";
 
-type AttendanceDraft = Record<number, Record<string, "" | "present" | "absent">>;
+type AttendanceDraft = Record<number, Record<string, "present" | "absent" | "half_day">>;
 
 function safeFormatDate(val: any, fmt: string, fallback: string = ""): string {
   if (!val) return fallback;
@@ -176,9 +176,16 @@ export default function EmployeeManagement() {
     setEditDialogOpen(true);
   };
 
+  const todayStr = format(new Date(), "yyyy-MM-dd");
+  const currentMonthStr = format(new Date(), "yyyy-MM");
+
   const days = useMemo(() => {
     const start = startOfMonth(parseISO(`${selectedMonth}-01`));
     return eachDayOfInterval({ start, end: endOfMonth(start) });
+  }, [selectedMonth]);
+
+  const selectedMonthEnd = useMemo(() => {
+    return format(endOfMonth(parseISO(`${selectedMonth}-01`)), "yyyy-MM-dd");
   }, [selectedMonth]);
 
   const monthAttendance = useMemo(() => {
@@ -225,8 +232,14 @@ export default function EmployeeManagement() {
   }, [validEmployees, employeeFilter]);
 
   const activeEmployees = useMemo(() => {
-    return filteredEmployees.filter((e) => (e.status || "active") === "active");
-  }, [filteredEmployees]);
+    return filteredEmployees.filter((e) => {
+      if ((e.status || "active") !== "active") return false;
+      const rawJoining = (e as any).joiningDate || (e as any).joining_date;
+      const joiningDateStr = safeFormatDate(rawJoining, "yyyy-MM-dd");
+      if (joiningDateStr && joiningDateStr > selectedMonthEnd) return false;
+      return true;
+    });
+  }, [filteredEmployees, selectedMonthEnd]);
 
   const filteredSalaries = useMemo(() => {
     const nameSearch = salaryNameFilter.trim().toLowerCase();
@@ -250,9 +263,17 @@ export default function EmployeeManagement() {
     setSalaryEditOpen(true);
   };
 
-  const toggleStatus = (employeeId: number, day: string) => {
+  const toggleStatus = (employeeId: number, day: string, joiningDateStr?: string) => {
+    if (day > todayStr) return;
+    if (joiningDateStr && day < joiningDateStr) return;
+
     const currentStatus = draft[employeeId]?.[day] ?? monthAttendance.get(`${employeeId}-${day}`)?.status ?? "";
-    const nextStatus = currentStatus === "" ? "present" : currentStatus === "present" ? "absent" : "";
+    const nextStatus: "present" | "absent" | "half_day" =
+      currentStatus === "present"
+        ? "absent"
+        : currentStatus === "absent"
+          ? "half_day"
+          : "present";
 
     // Update local draft without auto-saving to backend
     setDraft((current) => {
@@ -466,7 +487,7 @@ export default function EmployeeManagement() {
                 <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
                   <div className="space-y-1">
                     <label className="text-sm font-medium">Select month</label>
-                    <Input type="month" value={selectedMonth} onChange={(e) => setSelectedMonth(e.target.value)} data-testid="input-attendance-month" />
+                    <Input type="month" value={selectedMonth} max={currentMonthStr} onChange={(e) => setSelectedMonth(e.target.value)} data-testid="input-attendance-month" />
                   </div>
                   <div className="space-y-1">
                     <label className="text-sm font-medium">Employee name</label>
@@ -497,17 +518,21 @@ export default function EmployeeManagement() {
                         </TableHead>
                       ))}
                       <TableHead className="min-w-24 text-center">Present</TableHead>
+                      <TableHead className="min-w-24 text-center">Half Day</TableHead>
                       <TableHead className="min-w-24 text-center">Absent</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
                     {activeEmployees.map((employee, idx) => {
+                      const rawJoining = (employee as any).joiningDate || (employee as any).joining_date;
+                      const joiningDateStr = safeFormatDate(rawJoining, "yyyy-MM-dd");
                       const counts = days.reduce((acc, day) => {
                         const status = getStatus(employee.id, format(day, "yyyy-MM-dd"));
                         if (status === "present") acc.present += 1;
+                        if (status === "half_day") acc.halfDay += 1;
                         if (status === "absent") acc.absent += 1;
                         return acc;
-                      }, { present: 0, absent: 0 });
+                      }, { present: 0, halfDay: 0, absent: 0 });
                       return (
                         <TableRow key={employee.id} data-testid={`row-attendance-${employee.id}`}>
                           <TableCell className="text-muted-foreground text-xs">{idx + 1}</TableCell>
@@ -515,21 +540,48 @@ export default function EmployeeManagement() {
                           {days.map((day) => {
                             const date = format(day, "yyyy-MM-dd");
                             const status = getStatus(employee.id, date);
+                            const isFuture = date > todayStr;
+                            const isBeforeJoining = Boolean(joiningDateStr && date < joiningDateStr);
+                            const isDisabled = isFuture || isBeforeJoining;
+                            const label =
+                              status === "present"
+                                ? "Present"
+                                : status === "absent"
+                                  ? "Absent"
+                                  : status === "half_day"
+                                    ? "Half Day"
+                                    : "—";
+                            const colorClass =
+                              status === "present"
+                                ? "bg-green-100 text-green-800 border-green-300"
+                                : status === "absent"
+                                  ? "bg-red-100 text-red-800 border-red-300"
+                                  : status === "half_day"
+                                    ? "bg-amber-100 text-amber-800 border-amber-300"
+                                    : "bg-muted text-muted-foreground border-border";
                             return (
                               <TableCell key={date} className="text-center">
-                                <button type="button" onClick={() => toggleStatus(employee.id, date)} onDoubleClick={() => toggleStatus(employee.id, date)} className={`w-full rounded-md border px-2 py-2 text-xs font-medium transition ${status === "present" ? "bg-green-100 text-green-800 border-green-300" : status === "absent" ? "bg-red-100 text-red-800 border-red-300" : "bg-muted text-muted-foreground border-border"}`} data-testid={`button-attendance-${employee.id}-${date}`}>
-                                  {status || "Blank"}
+                                <button
+                                  type="button"
+                                  disabled={isDisabled}
+                                  onClick={() => toggleStatus(employee.id, date, joiningDateStr)}
+                                  className={`w-full rounded-md border px-2 py-2 text-xs font-medium transition ${colorClass} ${isDisabled ? "opacity-40 cursor-not-allowed" : "hover:opacity-90"}`}
+                                  title={isFuture ? "Cannot mark attendance for future dates" : isBeforeJoining ? "Before employee joining date" : "Click to cycle: Present → Absent → Half Day"}
+                                  data-testid={`button-attendance-${employee.id}-${date}`}
+                                >
+                                  {label}
                                 </button>
                               </TableCell>
                             );
                           })}
                           <TableCell className="text-center font-medium">{counts.present}</TableCell>
+                          <TableCell className="text-center font-medium text-amber-700">{counts.halfDay}</TableCell>
                           <TableCell className="text-center font-medium">{counts.absent}</TableCell>
                         </TableRow>
                       );
                     })}
                     {activeEmployees.length === 0 && (
-                      <TableRow><TableCell colSpan={days.length + 4} className="text-center py-8 text-muted-foreground">No active employees found</TableCell></TableRow>
+                      <TableRow><TableCell colSpan={days.length + 5} className="text-center py-8 text-muted-foreground">No active employees found</TableCell></TableRow>
                     )}
                   </TableBody>
                 </Table>
