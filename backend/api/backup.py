@@ -132,7 +132,6 @@ def get_maintenance_status(db: Session = Depends(get_db)):
 # -----------------------------------------------------------------------------
 # 2. CREATE BACKUPS (FULL & CUSTOM)
 # -----------------------------------------------------------------------------
-@router.get("/full", dependencies=[Depends(require_admin)])
 @router.post("/full", dependencies=[Depends(require_admin)])
 def download_full_backup(
     current_user: models.AuthUser = Depends(require_admin),
@@ -205,7 +204,21 @@ async def validate_backup_upload(file: UploadFile = File(...)):
             detail="Unsupported file format: File must be a .zip backup archive."
         )
 
-    file_bytes = await file.read()
+    from backend.services.backup_restore_service import MAX_BACKUP_UPLOAD_SIZE
+    chunks = []
+    total_size = 0
+    while True:
+        chunk = await file.read(1024 * 1024)
+        if not chunk:
+            break
+        total_size += len(chunk)
+        if total_size > MAX_BACKUP_UPLOAD_SIZE:
+            raise HTTPException(
+                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                detail="Backup archive exceeds maximum allowed upload size."
+            )
+        chunks.append(chunk)
+    file_bytes = b"".join(chunks)
     val_result = validate_backup_archive(file_bytes, file.filename)
     return val_result.to_dict()
 
@@ -228,7 +241,7 @@ def restore_database(
     )
     return result
 
-@router.get("/restore/status/{operation_id}")
+@router.get("/restore/status/{operation_id}", dependencies=[Depends(require_admin)])
 def check_restore_status(operation_id: str):
     """Polls real-time progress of active or completed restoration operation."""
     op_status = get_restore_operation_status(operation_id)

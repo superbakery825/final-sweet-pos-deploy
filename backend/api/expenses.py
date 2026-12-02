@@ -104,6 +104,7 @@ def create_expense(data: Dict[str, Any], db: Session = Depends(get_db)):
         account_type=payment_method,
         bank_account_id=bank_account_id if payment_method == "bank" else None,
         transaction_type="expense",
+        entry_side="debit",
         amount=amount,
         description=f"Expense [{exp.category}]: {exp.description}".strip(),
         reference_id=exp.id,

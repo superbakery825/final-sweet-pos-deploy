@@ -52,12 +52,10 @@ def get_company_settings(db: Session = Depends(get_db)):
     cs = db.query(models.CompanySetting).first()
     if not cs:
         cs = models.CompanySetting(
+            id=0,
             company_name="Super Bakery & Confectionery Store",
             printer_type="a4"
         )
-        db.add(cs)
-        db.commit()
-        db.refresh(cs)
     return serialize_company_settings(cs)
 
 @router.put("/company", dependencies=[Depends(require_admin)])

@@ -299,11 +299,11 @@ async def add_security_headers(request: Request, call_next: Callable) -> Respons
     response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
     response.headers["Content-Security-Policy"] = (
         "default-src 'self'; "
-        "script-src 'self' 'unsafe-inline' 'unsafe-eval'; "
+        "script-src 'self' 'unsafe-inline'; "
         "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
         "font-src 'self' data: https://fonts.gstatic.com; "
         "img-src 'self' data: blob:; "
-        "connect-src 'self' ws: wss: http: https:; "
+        "connect-src 'self' ws: wss:; "
         "frame-ancestors 'none'; "
         "object-src 'none';"
     )
@@ -333,7 +333,7 @@ app.add_middleware(
     allow_origins=allowed_origins,
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"],
-    allow_headers=["*"],
+    allow_headers=["Content-Type", "Authorization", "X-CSRF-Token", "X-XSRF-Token", "X-Idempotency-Key", "Accept", "Origin", "X-Requested-With"],
 )
 
 # -----------------------------------------------------------------------------
@@ -377,7 +377,6 @@ def health_check():
             "status": "healthy",
             "database": "healthy",
             "service": "POS Backend API",
-            "environment": os.getenv("ENVIRONMENT", "production")
         }
     except Exception:
         return JSONResponse(
@@ -416,8 +415,15 @@ if os.path.isdir(frontend_dist):
         if IS_PRODUCTION and catchall.rstrip("/") in ("docs", "redoc", "openapi.json"):
             raise HTTPException(status_code=404, detail="Not Found")
         
-        file_path = os.path.join(frontend_dist, catchall)
-        if os.path.isfile(file_path):
-            return FileResponse(file_path)
-            
-        return FileResponse(os.path.join(frontend_dist, "index.html"))
+        from pathlib import Path
+
+        base_dir = Path(frontend_dist).resolve()
+        try:
+            target = (base_dir / catchall).resolve()
+        except (ValueError, OSError):
+            raise HTTPException(status_code=400, detail="Invalid path")
+
+        if target.is_relative_to(base_dir) and target.is_file():
+            return FileResponse(str(target))
+
+        return FileResponse(str(base_dir / "index.html"))

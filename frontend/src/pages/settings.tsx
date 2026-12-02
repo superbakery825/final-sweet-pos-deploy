@@ -35,12 +35,11 @@ const defaultCompanyForm: CompanySettings = {
 
 const asNumber = (value: string) => (value === "" ? 0 : Number(value));
 
+const ALLOWED_LOGO_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
+
 const optimizeLogo = (file: File): Promise<string> => new Promise((resolve, reject) => {
-  if (file.type === "image/svg+xml") {
-    const reader = new FileReader();
-    reader.onerror = () => reject(new Error("Unable to read the logo file."));
-    reader.onload = () => resolve(String(reader.result || ""));
-    reader.readAsDataURL(file);
+  if (!ALLOWED_LOGO_TYPES.has(file.type)) {
+    reject(new Error("Only PNG, JPG, and WEBP logo images are supported."));
     return;
   }
 
@@ -238,7 +237,7 @@ export default function SettingsPage() {
               <div className="space-y-3 rounded-xl border bg-muted/20 p-4">
                 <div>
                   <Label className="flex items-center gap-2"><ImageIcon className="h-4 w-4 text-primary" />Company Logo</Label>
-                  <p className="mt-1 text-sm text-muted-foreground">Upload a PNG, JPG, WEBP, or SVG logo. It will appear on the login screen.</p>
+                  <p className="mt-1 text-sm text-muted-foreground">Upload a PNG, JPG, or WEBP logo. It will appear on the login screen.</p>
                 </div>
                 <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
                   <div className="flex h-24 w-24 shrink-0 items-center justify-center overflow-hidden rounded-2xl border bg-background shadow-sm">
@@ -253,7 +252,7 @@ export default function SettingsPage() {
                       ref={logoInputRef}
                       id="company-logo"
                       type="file"
-                      accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                      accept="image/png,image/jpeg,image/webp"
                       className="max-w-xs cursor-pointer"
                       onChange={(event) => {
                         const file = event.target.files?.[0];

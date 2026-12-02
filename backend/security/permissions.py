@@ -92,7 +92,6 @@ ROUTE_PERMISSION_MAP: Dict[str, str] = {
     "POST:/api/finance/payments": "finance",
     "PUT:/api/finance/payments": "finance",
     "PATCH:/api/finance/payments": "finance",
-    "DELETE:/api/finance/payments": "finance",
     "GET:/api/finance/payment-history": "finance",
     "GET:/api/day-closings": "cashbook",
     "POST:/api/day-closings": "__ADMIN_ONLY__",
@@ -132,10 +131,14 @@ def resolve_required_permission(method: str, path: str) -> Optional[str]:
     if key in ROUTE_PERMISSION_MAP:
         return ROUTE_PERMISSION_MAP[key]
 
-    # 2. Path prefix matching
-    for prefix_key, perm in ROUTE_PERMISSION_MAP.items():
-        m, p = prefix_key.split(":", 1)
-        if m == method and path.startswith(p):
+    # 2. Path prefix matching (longest prefix first with segment boundary)
+    candidates = sorted(
+        ((k.split(":", 1)[1], perm) for k, perm in ROUTE_PERMISSION_MAP.items() if k.split(":", 1)[0] == method),
+        key=lambda item: len(item[0]),
+        reverse=True,
+    )
+    for p, perm in candidates:
+        if path == p or path.startswith(p + "/"):
             # Special check: /api/employees/{id}/salary-history requires employee-history
             if path.startswith("/api/employees/") and "/salary-history" in path:
                 return "employee-history"

@@ -112,7 +112,11 @@ def calculate_customer_ledger_delta(cust_id: int, db: Session) -> Decimal:
         elif ft.transaction_type == "vendor_payment":
             balance += amt
         else: # customer_journal
-            is_debit = "DEBIT" in (ft.notes or "").upper() or "DEBIT" in (ft.description or "").upper()
+            side = (getattr(ft, "entry_side", None) or "").strip().lower()
+            if side in ("debit", "credit"):
+                is_debit = side == "debit"
+            else:
+                is_debit = "DEBIT" in (ft.notes or "").upper() or "DEBIT" in (ft.description or "").upper()
             if is_debit:
                 balance += amt
             else:
@@ -204,7 +208,11 @@ def calculate_vendor_ledger_delta(vend_id: int, db: Session) -> Decimal:
         elif ft.transaction_type == "customer_receipt":
             balance += amt
         else: # vendor_journal
-            is_debit = "DEBIT" in (ft.notes or "").upper() or "DEBIT" in (ft.description or "").upper()
+            side = (getattr(ft, "entry_side", None) or "").strip().lower()
+            if side in ("debit", "credit"):
+                is_debit = side == "debit"
+            else:
+                is_debit = "DEBIT" in (ft.notes or "").upper() or "DEBIT" in (ft.description or "").upper()
             if is_debit:
                 # Debit decreases pending balance
                 balance -= amt
@@ -306,19 +314,20 @@ def serialize_salary_history(h: EmployeeSalaryHistory) -> Dict[str, Any]:
         "createdAt": h.created_at.isoformat() if h.created_at else None,
     }
 
-def get_daily_rate_for_date(att_date: date, salary_history_records: List[EmployeeSalaryHistory], fallback_salary: float) -> float:
+def get_daily_rate_for_date(att_date: date, salary_history_records: List[EmployeeSalaryHistory], fallback_salary: Decimal) -> Decimal:
+    fallback = round2(fallback_salary)
     if not salary_history_records:
-        return (fallback_salary / 30.0) if fallback_salary > 0 else 0.0
+        return (fallback / Decimal("30")) if fallback > 0 else Decimal("0.00")
 
     for h in salary_history_records:
         if h.effective_from <= att_date:
             if h.effective_to is None or att_date <= h.effective_to:
-                return float(h.salary or 0) / 30.0
+                return round2(h.salary or 0) / Decimal("30")
 
     if att_date < salary_history_records[0].effective_from:
-        return float(salary_history_records[0].salary or 0) / 30.0
+        return round2(salary_history_records[0].salary or 0) / Decimal("30")
 
-    return float(salary_history_records[-1].salary or fallback_salary) / 30.0
+    return round2(salary_history_records[-1].salary or fallback) / Decimal("30")
 
 def serialize_attendance(att: Attendance) -> Dict[str, Any]:
     return {
@@ -417,9 +426,9 @@ def update_customer(
                 operation_type="BALANCE_ADJUST",
                 record_type="customer",
                 record_id=db_customer.id,
-                user=current_user,
+                acting_user=current_user,
                 financial_impact=float(target_pending - old_pending),
-                previous_values={"pending_balance": float(old_pending), "opening_balance": float(db_customer.opening_balance or 0)},
+                previous_state={"pending_balance": float(old_pending), "opening_balance": float(db_customer.opening_balance or 0)},
                 client_ip=get_client_ip(request) if request else None,
             )
 
@@ -2125,23 +2134,8 @@ def get_payroll_summary(
         EmployeeSalaryHistory.employee_id == employee_id
     ).order_by(EmployeeSalaryHistory.effective_from.asc()).all()
 
-    monthly_salary = float(emp.salary or 0)
-    # Auto-seed history if none exists for legacy employee
-    if not salary_history and monthly_salary > 0:
-        eff_from = emp.joining_date or date(2000, 1, 1)
-        auto_seed = EmployeeSalaryHistory(
-            employee_id=emp.id,
-            salary=monthly_salary,
-            effective_from=eff_from,
-            effective_to=None,
-            notes="Initial salary tier"
-        )
-        db.add(auto_seed)
-        db.commit()
-        db.refresh(auto_seed)
-        salary_history = [auto_seed]
-
-    daily_rate = monthly_salary / 30.0 if monthly_salary > 0 else 0.0
+    monthly_salary = round2(emp.salary or 0)
+    daily_rate = (monthly_salary / Decimal("30")) if monthly_salary > 0 else Decimal("0.00")
 
     # Current period attendance
     att_query = db.query(Attendance).filter(Attendance.employee_id == employee_id)
@@ -2156,14 +2150,14 @@ def get_payroll_summary(
     total_working_days = total_presents if att_records else 0
 
     # Compute earned salary day by day using the active rate on each attendance date
-    earned_salary = 0.0
+    earned_salary_raw = Decimal("0.00")
     for a in att_records:
         if a.status == "present":
             a_d = a.date
             if isinstance(a_d, datetime):
                 a_d = a_d.date()
-            earned_salary += get_daily_rate_for_date(a_d, salary_history, monthly_salary)
-    earned_salary = round(earned_salary, 2)
+            earned_salary_raw += get_daily_rate_for_date(a_d, salary_history, monthly_salary)
+    earned_salary = round2(earned_salary_raw)
 
     # Current period payments
     sal_query = db.query(Salary).filter(Salary.employee_id == employee_id)
@@ -2172,19 +2166,19 @@ def get_payroll_summary(
     if end_date:
         sal_query = sal_query.filter(Salary.payment_date <= f"{end_date} 23:59:59")
     salaries = sal_query.order_by(Salary.payment_date.desc()).all()
-    partial_withdrawals = round(sum(float(s.amount) for s in salaries), 2)
+    partial_withdrawals = round2(sum((round2(s.amount) for s in salaries), Decimal("0.00")))
     payments = [serialize_salary(s) for s in salaries]
 
     # Prior period attendance and payments (before start_date)
-    prior_payments = 0.0
+    prior_payments = Decimal("0.00")
     prior_presents = 0
-    prior_earned_salary = 0.0
+    prior_earned_raw = Decimal("0.00")
     if start_date:
         prior_sal_query = db.query(Salary).filter(
             Salary.employee_id == employee_id,
             Salary.payment_date < start_date
         )
-        prior_payments = sum(float(s.amount) for s in prior_sal_query.all())
+        prior_payments = round2(sum((round2(s.amount) for s in prior_sal_query.all()), Decimal("0.00")))
 
         prior_att_query = db.query(Attendance).filter(
             Attendance.employee_id == employee_id
@@ -2199,16 +2193,16 @@ def get_payroll_summary(
                 a_d = a.date
                 if isinstance(a_d, datetime):
                     a_d = a_d.date()
-                prior_earned_salary += get_daily_rate_for_date(a_d, salary_history, monthly_salary)
+                prior_earned_raw += get_daily_rate_for_date(a_d, salary_history, monthly_salary)
 
-    prior_earned_salary = round(prior_earned_salary, 2)
-    opening_balance = round(float(emp.previous_balance or 0) + prior_earned_salary - prior_payments, 2)
+    prior_earned_salary = round2(prior_earned_raw)
+    opening_balance = round2(round2(emp.previous_balance or 0) + prior_earned_salary - prior_payments)
     opening_balance_type = "payable" if opening_balance >= 0 else "receivable"
 
-    remaining_earned_salary = round(earned_salary - partial_withdrawals, 2)
-    net_balance = round(opening_balance + remaining_earned_salary, 2)
+    remaining_earned_salary = round2(earned_salary - partial_withdrawals)
+    net_balance = round2(opening_balance + remaining_earned_salary)
     balance_type = "payable" if net_balance >= 0 else "receivable"
-    advance_taken = round(abs(opening_balance), 2) if opening_balance < 0 else 0.0
+    advance_taken = round2(abs(opening_balance)) if opening_balance < 0 else Decimal("0.00")
 
     return {
         "employee": serialize_employee(emp),
@@ -2222,19 +2216,19 @@ def get_payroll_summary(
         "totalEligibleDays": len(att_records),
         "totalPresents": total_presents,
         "totalAbsents": total_absents,
-        "monthlySalary": monthly_salary,
-        "dailySalary": round(daily_rate, 2),
-        "earnedSalary": earned_salary,
-        "partialWithdrawals": partial_withdrawals,
-        "priorEarnedSalary": prior_earned_salary,
-        "priorPayments": prior_payments,
+        "monthlySalary": float(monthly_salary),
+        "dailySalary": float(round2(daily_rate)),
+        "earnedSalary": float(earned_salary),
+        "partialWithdrawals": float(partial_withdrawals),
+        "priorEarnedSalary": float(prior_earned_salary),
+        "priorPayments": float(prior_payments),
         "priorWorkingDays": prior_presents,
-        "previousBalance": float(emp.previous_balance or 0),
-        "openingBalance": opening_balance,
+        "previousBalance": float(round2(emp.previous_balance or 0)),
+        "openingBalance": float(opening_balance),
         "openingBalanceType": opening_balance_type,
-        "remainingEarnedSalary": remaining_earned_salary,
-        "advanceTaken": advance_taken,
-        "netBalance": net_balance,
+        "remainingEarnedSalary": float(remaining_earned_salary),
+        "advanceTaken": float(advance_taken),
+        "netBalance": float(net_balance),
         "balanceType": balance_type,
         "payments": payments,
         "salaryHistory": [serialize_salary_history(h) for h in salary_history],
@@ -2382,6 +2376,7 @@ def create_salary(salary: SalaryCreate, db: Session = Depends(get_db)):
             account_type=method,
             bank_account_id=salary.bank_account_id if method == "bank" else None,
             transaction_type="salary",
+            entry_side="debit",
             amount=amount,
             description=f"Salary payment to {db_employee.name} for {salary.month}".strip(),
             reference_id=db_salary.id,
@@ -2514,9 +2509,9 @@ def delete_salary(
             operation_type="DELETE",
             record_type="salary",
             record_id=id,
-            user=current_user,
+            acting_user=current_user,
             financial_impact=float(amount),
-            previous_values={"employee_id": db_salary.employee_id, "month": db_salary.month, "amount": float(amount)},
+            previous_state={"employee_id": db_salary.employee_id, "month": db_salary.month, "amount": float(amount)},
             client_ip=get_client_ip(request) if request else None,
         )
 

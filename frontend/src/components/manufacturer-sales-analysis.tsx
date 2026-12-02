@@ -1470,7 +1470,7 @@ export function ManufacturerSalesAnalysis() {
                             <TableCell className="font-mono text-muted-foreground">{tx.date}</TableCell>
                             {!historyModalTargetItem && (
                               <TableCell className="font-medium text-foreground">
-                                {tx.itemName}
+                                {(tx as { itemName?: string }).itemName || "—"}
                               </TableCell>
                             )}
                             <TableCell>{tx.customerName}</TableCell>

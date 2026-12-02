@@ -39,7 +39,7 @@ export function ReminderAlert() {
 
   useEffect(() => {
     if (!canViewReminders) return;
-    const timer = window.setInterval(() => setNow(Date.now()), 1_000);
+    const timer = window.setInterval(() => setNow(Date.now()), 30_000);
     return () => window.clearInterval(timer);
   }, [canViewReminders]);
 

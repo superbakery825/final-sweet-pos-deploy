@@ -28,15 +28,15 @@ function ReceiptRow({ label, value, strong = false }: { label: string; value: st
 }
 
 export function ReceiptPreview({ data, onClose, onPrint = () => window.print() }: ReceiptPreviewProps) {
-  if (!data) return null;
-
-  const [language, setLanguage] = useState<"english" | "urdu">(data.receiptLanguage || "english");
+  const [language, setLanguage] = useState<"english" | "urdu">(data?.receiptLanguage || "english");
 
   useEffect(() => {
     if (data?.receiptLanguage) {
       setLanguage(data.receiptLanguage);
     }
   }, [data]);
+
+  if (!data) return null;
 
   const totalQty = data.items.reduce((sum, item) => sum + Number(item.quantity || 0), 0);
   const isFinanceReceipt = data.receiptType === "finance";

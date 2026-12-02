@@ -62,9 +62,17 @@ export function installCsrfFetchInterceptor(): void {
 
     const urlStr = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
 
-    // Ensure session cookies are always sent with POS API requests
+    // Ensure session cookies are always sent with same-origin / POS API requests
     if (options.credentials === undefined) {
-      if (urlStr.startsWith("/api") || (typeof window !== "undefined" && urlStr.includes(window.location.origin))) {
+      let isSameOrigin = urlStr.startsWith("/api");
+      if (!isSameOrigin && typeof window !== "undefined") {
+        try {
+          isSameOrigin = new URL(urlStr, window.location.origin).origin === window.location.origin;
+        } catch {
+          isSameOrigin = false;
+        }
+      }
+      if (isSameOrigin) {
         options.credentials = "include";
       }
     }

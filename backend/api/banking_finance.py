@@ -7,6 +7,7 @@ from datetime import datetime, date, timedelta, timezone
 from backend.database import get_db
 from backend import models, schemas
 from backend.api.auth import require_admin
+from backend.services.financial_service import lock_bank_pair_ordered
 
 router = APIRouter(tags=["Banking & Finance"])
 
@@ -382,6 +383,7 @@ def get_statement(
         # Outflow (withdrawal / payment / salary / expense / purchase / sale_return) -> Debit (-amt)
         # Inflow (deposit / sale / customer_receipt / purchase_return) -> Credit (+amt)
         tx_type_lower = (tx.transaction_type or "").lower()
+        entry_side = (getattr(tx, "entry_side", None) or "").strip().lower()
         notes_upper = f"{tx.notes or ''} {tx.description or ''}".upper()
 
         if tx_type_lower in ["salary", "expense", "purchase", "vendor_payment", "sale_return", "transfer_out"]:
@@ -389,12 +391,21 @@ def get_statement(
         elif tx_type_lower in ["sale", "customer_receipt", "purchase_return", "transfer_in"]:
             is_inflow = True
         elif tx_type_lower == "journal_entry":
-            is_inflow = amt > 0 or ("DEBIT:" in notes_upper and amt >= 0)
+            if entry_side in ("debit", "credit"):
+                is_inflow = entry_side == "debit"
+            else:
+                is_inflow = amt > 0 or ("DEBIT:" in notes_upper and amt >= 0)
         elif tx_type_lower in ["customer_journal", "vendor_journal"]:
             # For party journals with cash/bank offset: DEBIT party = cash/bank paid out; CREDIT party = cash/bank received in
-            is_inflow = "DEBIT" not in notes_upper
+            if entry_side in ("debit", "credit"):
+                is_inflow = entry_side == "credit"
+            else:
+                is_inflow = "DEBIT" not in notes_upper
         elif tx_type_lower == "bank_adjustment":
-            is_inflow = "DELTA: -" not in notes_upper and ":-" not in notes_upper.replace(" ", "") and amt >= 0
+            if entry_side in ("debit", "credit"):
+                is_inflow = entry_side == "credit"
+            else:
+                is_inflow = "DELTA: -" not in notes_upper and ":-" not in notes_upper.replace(" ", "") and amt >= 0
         else:
             is_inflow = amt >= 0
 
@@ -525,6 +536,7 @@ def create_finance_journal(data: Dict[str, Any], db: Session = Depends(get_db)):
         account_type=account_type,
         bank_account_id=bank_account_id if account_type == "bank" else None,
         transaction_type="journal_entry",
+        entry_side=entry_type,
         amount=amount if entry_type == "debit" else -amount,
         notes=f"{entry_type.upper()}: {description}{ref_note}".strip(),
         description=f"Journal {entry_type.upper()}: {description}{ref_note}".strip(),
@@ -839,7 +851,11 @@ def update_payment(payment_id: int, data: Dict[str, Any], db: Session = Depends(
             if old_vendor:
                 old_vendor.pending_balance = round2(old_vendor.pending_balance) - old_amount
 
-        if old_account_type == "bank" and old_bank_id:
+        # Pre-lock bank pair in ascending ID order to prevent AB-BA deadlocks
+        if old_account_type == "bank" and old_bank_id and new_payment_method == "bank" and new_bank_account_id and old_bank_id != new_bank_account_id:
+            old_bank, new_bank = lock_bank_pair_ordered(db, old_bank_id, new_bank_account_id)
+            old_bank.balance = round2(old_bank.balance) - old_amount
+        elif old_account_type == "bank" and old_bank_id:
             old_bank = db.query(models.BankAccount).filter(models.BankAccount.id == old_bank_id).with_for_update().first()
             if old_bank:
                 old_bank.balance = round2(old_bank.balance) - old_amount
@@ -924,7 +940,11 @@ def update_payment(payment_id: int, data: Dict[str, Any], db: Session = Depends(
             if old_customer:
                 old_customer.pending_balance = round2(old_customer.pending_balance) - old_amount
 
-        if old_account_type == "bank" and old_bank_id:
+        # Pre-lock bank pair in ascending ID order to prevent AB-BA deadlocks
+        if old_account_type == "bank" and old_bank_id and new_payment_method == "bank" and new_bank_account_id and old_bank_id != new_bank_account_id:
+            old_bank, new_bank = lock_bank_pair_ordered(db, old_bank_id, new_bank_account_id)
+            old_bank.balance = round2(old_bank.balance) + old_amount
+        elif old_account_type == "bank" and old_bank_id:
             old_bank = db.query(models.BankAccount).filter(models.BankAccount.id == old_bank_id).with_for_update().first()
             if old_bank:
                 old_bank.balance = round2(old_bank.balance) + old_amount
@@ -1062,9 +1082,9 @@ def delete_payment(
         operation_type="DELETE",
         record_type="payment",
         record_id=payment_id,
-        user=current_user,
+        acting_user=current_user,
         financial_impact=float(amount),
-        previous_values={"transaction_type": tx.transaction_type, "amount": float(amount), "account_type": tx.account_type},
+        previous_state={"transaction_type": tx.transaction_type, "amount": float(amount), "account_type": tx.account_type},
         client_ip=get_client_ip(request) if request else None,
     )
 

@@ -88,8 +88,11 @@ def get_client_ip(request: Request) -> str:
     if is_ip_trusted(direct_peer):
         forwarded_for = request.headers.get("X-Forwarded-For")
         if forwarded_for:
-            # Parse right-to-left proxy chain; the leftmost non-internal address is the true client
+            # Parse right-to-left proxy chain; skip trusted proxies to find the true client IP
             parts = [p.strip() for p in forwarded_for.split(",") if p.strip()]
+            for ip in reversed(parts):
+                if not is_ip_trusted(ip):
+                    return ip
             if parts:
                 return parts[0]
         real_ip = request.headers.get("X-Real-IP")
@@ -1034,7 +1037,7 @@ def delete_user(user_id: int, request: Request = None, admin: AuthUser = Depends
         previous_state=prev_snapshot,
         outcome="SUCCESS",
         reason=f"Administrator '{admin.username}' deleted user account '{username_deleted}'",
-        client_ip=request.client.host if request and request.client else None
+        client_ip=get_client_ip(request) if request else None
     )
 
     db.commit()

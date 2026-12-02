@@ -518,7 +518,7 @@ class SaleReturn(SaleReturnBase):
 class SaleReturnItemBase(BaseModel):
     return_id: int
     item_id: int
-    quantity: int
+    quantity: Decimal
     rate: Decimal
     total: Decimal
 
@@ -528,7 +528,7 @@ class SaleReturnItemCreate(SaleReturnItemBase):
 class SaleReturnItemUpdate(SaleReturnItemBase):
     return_id: Optional[int] = None
     item_id: Optional[int] = None
-    quantity: Optional[int] = None
+    quantity: Optional[Decimal] = None
     rate: Optional[Decimal] = None
     total: Optional[Decimal] = None
 
@@ -559,7 +559,7 @@ class PurchaseReturn(PurchaseReturnBase):
 class PurchaseReturnItemBase(BaseModel):
     return_id: int
     item_id: int
-    quantity: int
+    quantity: Decimal
     cost: Decimal
     total: Decimal
 
@@ -569,7 +569,7 @@ class PurchaseReturnItemCreate(PurchaseReturnItemBase):
 class PurchaseReturnItemUpdate(PurchaseReturnItemBase):
     return_id: Optional[int] = None
     item_id: Optional[int] = None
-    quantity: Optional[int] = None
+    quantity: Optional[Decimal] = None
     cost: Optional[Decimal] = None
     total: Optional[Decimal] = None
 

@@ -415,6 +415,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           setWarningOpen(false);
         } else if (event.data?.type === "LOGOUT") {
           setUser(null);
+          import("@/lib/queryClient").then(({ queryClient }) => queryClient.clear()).catch(() => {});
         }
       };
     }
@@ -438,6 +439,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           // ignore
         }
         setUser(null);
+        import("@/lib/queryClient").then(({ queryClient }) => queryClient.clear()).catch(() => {});
         if (channelRef.current) {
           channelRef.current.postMessage({ type: "LOGOUT" });
         }
@@ -450,7 +452,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setSecondsRemaining(remaining);
         setWarningOpen(true);
       } else {
-        if (warningOpen) setWarningOpen(false);
+        setWarningOpen(false);
       }
 
       // 3. Periodic active keep-alive (every 10 min, ONLY IF employee is actively using terminal)

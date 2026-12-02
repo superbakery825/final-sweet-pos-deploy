@@ -157,7 +157,6 @@ def serialize_sale(s: models.Sale) -> Dict[str, Any]:
 
 
 @router.post("/sales")
-@router.post("/sales")
 def create_sale(
     sale: schemas.SaleCreate,
     request: Request = None,
@@ -246,7 +245,7 @@ def create_sale(
             vendor_id=sale.vendor_id,
             total_amount=total_amount,
             discount=discount_val,
-            paid_amount=paid_amount,
+            paid_amount=effective_paid,
             bank_paid=bank_paid,
             payment_method=payment_method,
             bank_account_id=sale.bank_account_id if bank_paid > 0 else None,
@@ -466,10 +465,8 @@ def get_sales(
                     "item": {
                         "id": it.item.id if it.item else it.item_id,
                         "name": it.item.name if it.item else "",
-            "nameUrdu": (it.item.name_urdu or "") if it.item else "",
-            "name_urdu": (it.item.name_urdu or "") if it.item else "",
-            "nameUrdu": (it.item.name_urdu or "") if it.item else "",
-            "name_urdu": (it.item.name_urdu or "") if it.item else "",
+                        "nameUrdu": (it.item.name_urdu or "") if it.item else "",
+                        "name_urdu": (it.item.name_urdu or "") if it.item else "",
                         "primaryUnit": it.item.primary_unit if it.item else "unit",
                         "secondaryUnit": it.item.secondary_unit if it.item else "piece",
                         "unitsInPrimary": it.item.units_in_primary if it.item else 1,
@@ -697,7 +694,13 @@ def update_sale(sale_id: int, data: Dict[str, Any], db: Session = Depends(get_db
         for old_item in sorted_old_items:
             it = db.query(models.Item).filter(models.Item.id == old_item.item_id).with_for_update().first()
             if it:
-                it.stock += round2(old_item.quantity)
+                record_inventory_movement(
+                    db, it, round2(old_item.quantity),
+                    movement_type="SALE_UPDATE_REVERT",
+                    reference_type="sale",
+                    reference_id=sale_id,
+                    notes=f"Revert stock on Sale #{sale_id} update",
+                )
 
         # Delete old items explicitly to prevent NULL sale_id update
         for old_item in list(db_sale.items):
@@ -733,7 +736,13 @@ def update_sale(sale_id: int, data: Dict[str, Any], db: Session = Depends(get_db
             if not db_item:
                 raise HTTPException(status_code=400, detail=f"Item {item_id} not found")
             # Deduct stock unconditionally, supporting negative inventory
-            db_item.stock -= qty
+            record_inventory_movement(
+                db, db_item, -qty,
+                movement_type="SALE_UPDATE",
+                reference_type="sale",
+                reference_id=sale_id,
+                notes=f"Updated Sale #{sale_id}",
+            )
 
             new_sale_item = models.SaleItem(
                 sale_id=sale_id,
@@ -747,8 +756,12 @@ def update_sale(sale_id: int, data: Dict[str, Any], db: Session = Depends(get_db
 
         new_paid = round2(data.get("paidAmount") or data.get("paid_amount") or data.get("cashPaid") or 0)
         new_bank_paid = round2(data.get("bankPaid") or data.get("bank_paid") or 0)
-        new_cash_paid = max(Decimal('0'), new_paid - new_bank_paid)
         new_discount = round2(data.get("discount") or 0)
+        if new_paid < 0 or new_bank_paid < 0 or new_discount < 0:
+            raise HTTPException(status_code=400, detail="Paid amount, bank paid, and discount must be non-negative.")
+        if new_bank_paid > new_paid:
+            raise HTTPException(status_code=400, detail="Bank paid cannot exceed total paid amount.")
+        new_cash_paid = max(Decimal('0'), new_paid - new_bank_paid)
 
         req_method = str(data.get("paymentMethod") or data.get("payment_method") or "").strip().lower()
         if req_method in ["cash", "bank", "split"]:
@@ -764,9 +777,7 @@ def update_sale(sale_id: int, data: Dict[str, Any], db: Session = Depends(get_db
         if new_bank_paid > 0 and not bank_acct_id:
             bank_acct_id = db_sale.bank_account_id
             if not bank_acct_id:
-                first_bank = db.query(models.BankAccount).order_by(models.BankAccount.id).first()
-                if first_bank:
-                    bank_acct_id = first_bank.id
+                raise HTTPException(status_code=400, detail="A bank account must be selected when bank_paid > 0.")
 
         # Revert old cash / bank payments
         old_bank_paid = round2(db_sale.bank_paid or 0)
@@ -893,10 +904,18 @@ def delete_sale(sale_id: int, request: Request = None, db: Session = Depends(get
                     ret_cash = ret_amt
                 elif ret_method == "bank":
                     ret_bank = ret_amt
-            for rit in db_ret.items:
+            for rit in sorted(db_ret.items, key=lambda x: x.item_id):
+                if getattr(rit, "is_damaged", False):
+                    continue
                 db_item = db.query(models.Item).filter(models.Item.id == rit.item_id).with_for_update().first()
                 if db_item:
-                    db_item.stock -= round2(rit.quantity)
+                    record_inventory_movement(
+                        db, db_item, -round2(rit.quantity),
+                        movement_type="SALE_RETURN_CANCEL",
+                        reference_type="sale_return",
+                        reference_id=db_ret.id,
+                        notes=f"Revert Sale Return #{db_ret.id} on Sale #{sale_id} delete",
+                    )
             if ret_cash > 0:
                 cash = db.query(models.CashBalance).with_for_update().first()
                 if cash:
@@ -912,11 +931,17 @@ def delete_sale(sale_id: int, request: Request = None, db: Session = Depends(get
             db.query(models.SaleReturnItem).filter(models.SaleReturnItem.return_id == db_ret.id).delete()
             db.delete(db_ret)
 
-        # 2. Revert item stock (restore stock back to inventory)
-        for old_item in db_sale.items:
+        # 2. Revert item stock (restore stock back to inventory, sorted to prevent deadlocks)
+        for old_item in sorted(db_sale.items, key=lambda x: x.item_id):
             it = db.query(models.Item).filter(models.Item.id == old_item.item_id).with_for_update().first()
             if it:
-                it.stock += round2(old_item.quantity)
+                record_inventory_movement(
+                    db, it, round2(old_item.quantity),
+                    movement_type="SALE_CANCEL",
+                    reference_type="sale",
+                    reference_id=sale_id,
+                    notes=f"Restore stock on Sale #{sale_id} delete",
+                )
 
         # 3. Revert cash / bank payments
         old_bank_paid = round2(db_sale.bank_paid or 0)
@@ -1159,10 +1184,8 @@ def get_purchases(
                     "item": {
                         "id": it.item.id if it.item else it.item_id,
                         "name": it.item.name if it.item else "",
-            "nameUrdu": (it.item.name_urdu or "") if it.item else "",
-            "name_urdu": (it.item.name_urdu or "") if it.item else "",
-            "nameUrdu": (it.item.name_urdu or "") if it.item else "",
-            "name_urdu": (it.item.name_urdu or "") if it.item else "",
+                        "nameUrdu": (it.item.name_urdu or "") if it.item else "",
+                        "name_urdu": (it.item.name_urdu or "") if it.item else "",
                         "primaryUnit": it.item.primary_unit if it.item else "unit",
                         "secondaryUnit": it.item.secondary_unit if it.item else "piece",
                         "unitsInPrimary": it.item.units_in_primary if it.item else 1,
@@ -1449,7 +1472,13 @@ def update_purchase(purchase_id: int, data: Dict[str, Any], db: Session = Depend
         for old_item in sorted_old_pitems:
             it = db.query(models.Item).filter(models.Item.id == old_item.item_id).with_for_update().first()
             if it:
-                it.stock -= round2(old_item.quantity)
+                record_inventory_movement(
+                    db, it, -round2(old_item.quantity),
+                    movement_type="PURCHASE_UPDATE_REVERT",
+                    reference_type="purchase",
+                    reference_id=purchase_id,
+                    notes=f"Revert stock on Purchase #{purchase_id} update",
+                )
 
         # Revert old cash / bank payment
         if old_cash_paid > 0:
@@ -1512,7 +1541,13 @@ def update_purchase(purchase_id: int, data: Dict[str, Any], db: Session = Depend
             if not db_item:
                 raise HTTPException(status_code=400, detail=f"Item {item_id} not found")
 
-            db_item.stock += qty
+            record_inventory_movement(
+                db, db_item, qty,
+                movement_type="PURCHASE_UPDATE",
+                reference_type="purchase",
+                reference_id=purchase_id,
+                notes=f"Updated Purchase #{purchase_id}",
+            )
             units_in_primary = max(1, db_item.units_in_primary or 1)
             db_item.cost_price = cost
             db_item.primary_purchase_rate = cost * units_in_primary
@@ -1547,6 +1582,10 @@ def update_purchase(purchase_id: int, data: Dict[str, Any], db: Session = Depend
 
         new_paid = round2(data.get("paidAmount") or data.get("paid_amount") or 0)
         new_bank_paid = round2(data.get("bankPaid") or data.get("bank_paid") or 0)
+        if new_paid < 0 or new_bank_paid < 0:
+            raise HTTPException(status_code=400, detail="Paid amount and bank paid must be non-negative.")
+        if new_bank_paid > new_paid:
+            raise HTTPException(status_code=400, detail="Bank paid cannot exceed total paid amount.")
         new_cash_paid = max(Decimal('0'), new_paid - new_bank_paid)
         bank_acct_id = data.get("bankAccountId") or data.get("bank_account_id")
 
@@ -1621,19 +1660,10 @@ def update_purchase(purchase_id: int, data: Dict[str, Any], db: Session = Depend
 
         if new_bank_paid > 0:
             if not db_purchase.bank_account_id:
-                first_bank = db.query(models.BankAccount).order_by(models.BankAccount.id).first()
-                if first_bank:
-                    db_purchase.bank_account_id = first_bank.id
-                else:
-                    raise HTTPException(status_code=400, detail="No bank account found in system.")
+                raise HTTPException(status_code=400, detail="A bank account must be selected when bank_paid > 0.")
             bank = db.query(models.BankAccount).filter(models.BankAccount.id == db_purchase.bank_account_id).with_for_update().first()
             if not bank:
-                first_bank = db.query(models.BankAccount).order_by(models.BankAccount.id).with_for_update().first()
-                if first_bank:
-                    db_purchase.bank_account_id = first_bank.id
-                    bank = first_bank
-                else:
-                    raise HTTPException(status_code=400, detail="Bank account not found")
+                raise HTTPException(status_code=400, detail=f"Bank account #{db_purchase.bank_account_id} not found.")
             bank.balance = round2(bank.balance) - new_bank_paid
             bank_desc = f"Purchase #{purchase_id} (Split - Bank Transfer)" if new_payment_method == "split" else f"Purchase #{purchase_id}"
             ft = models.FinancialTransaction(
@@ -1694,10 +1724,16 @@ def delete_purchase(purchase_id: int, request: Request = None, db: Session = Dep
                     ret_cash = ret_amt
                 elif ret_method == "bank":
                     ret_bank = ret_amt
-            for rit in db_ret.items:
+            for rit in sorted(db_ret.items, key=lambda x: x.item_id):
                 db_item = db.query(models.Item).filter(models.Item.id == rit.item_id).with_for_update().first()
                 if db_item:
-                    db_item.stock += round2(rit.quantity)
+                    record_inventory_movement(
+                        db, db_item, round2(rit.quantity),
+                        movement_type="PURCHASE_RETURN_CANCEL",
+                        reference_type="purchase_return",
+                        reference_id=db_ret.id,
+                        notes=f"Revert Purchase Return #{db_ret.id} on Purchase #{purchase_id} delete",
+                    )
             if ret_cash > 0:
                 cash = db.query(models.CashBalance).with_for_update().first()
                 if cash:
@@ -1713,11 +1749,17 @@ def delete_purchase(purchase_id: int, request: Request = None, db: Session = Dep
             db.query(models.PurchaseReturnItem).filter(models.PurchaseReturnItem.return_id == db_ret.id).delete()
             db.delete(db_ret)
 
-        # 2. Revert item stock (deduct what was added)
-        for old_item in db_purchase.items:
+        # 2. Revert item stock (deduct what was added, sorted to prevent deadlocks)
+        for old_item in sorted(db_purchase.items, key=lambda x: x.item_id):
             it = db.query(models.Item).filter(models.Item.id == old_item.item_id).with_for_update().first()
             if it:
-                it.stock -= round2(old_item.quantity)
+                record_inventory_movement(
+                    db, it, -round2(old_item.quantity),
+                    movement_type="PURCHASE_CANCEL",
+                    reference_type="purchase",
+                    reference_id=purchase_id,
+                    notes=f"Deduct stock on Purchase #{purchase_id} delete",
+                )
 
         # 3. Revert payments (give cash / bank back)
         if old_cash_paid > 0:
@@ -1800,9 +1842,14 @@ def get_cashbook(
 
 @router.post("/day-closings", response_model=schemas.DayClosing)
 def save_day_closing(closing: schemas.DayClosingCreate, db: Session = Depends(get_db)):
+    from sqlalchemy.exc import IntegrityError
     db_closing = models.DayClosing(**closing.model_dump())
     db.add(db_closing)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="Day closing for this business date already exists.")
     db.refresh(db_closing)
     return db_closing
 

@@ -121,7 +121,7 @@ function reshapeString(text: string): string {
       formIdx = 0; // isolated
     }
 
-    result.push(String.fromCharCode(entry[formIdx]));
+    result.push(String.fromCharCode(Number(entry[formIdx])));
   }
   return result.join("");
 }

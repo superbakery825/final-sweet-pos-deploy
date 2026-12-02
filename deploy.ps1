@@ -22,7 +22,7 @@ if ($LASTEXITCODE -ne 0) {
 
 Write-Host "`n[3/3] Starting Sweet POS Production Server on http://localhost:8000..." -ForegroundColor Green
 if (Test-Path ".\venv\Scripts\uvicorn.exe") {
-    .\venv\Scripts\uvicorn.exe backend.main:app --host 0.0.0.0 --port 8000
+    .\venv\Scripts\uvicorn.exe backend.main:app --host 127.0.0.1 --port 8000
 } else {
-    uvicorn backend.main:app --host 0.0.0.0 --port 8000
+    uvicorn backend.main:app --host 127.0.0.1 --port 8000
 }
