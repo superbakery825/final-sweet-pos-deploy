@@ -15,7 +15,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { insertEmployeeSchema } from "@shared/schema";
 import { useToast } from "@/hooks/use-toast";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { UserPlus, Save, Banknote, Pencil, History, Search, X } from "lucide-react";
+import { UserPlus, Save, Banknote, Pencil, History, Search, X, Trash2 } from "lucide-react";
 import { format, parseISO, startOfMonth, endOfMonth, eachDayOfInterval } from "date-fns";
 
 type AttendanceDraft = Record<number, Record<string, "" | "present" | "absent">>;
@@ -46,6 +46,7 @@ export default function EmployeeManagement() {
   const [salaryEditOpen, setSalaryEditOpen] = useState(false);
   const [selectedSalary, setSelectedSalary] = useState<Salary | null>(null);
   const [salaryEditAmount, setSalaryEditAmount] = useState("");
+  const [salaryToDelete, setSalaryToDelete] = useState<any | null>(null);
   const [addDialogOpen, setAddDialogOpen] = useState(false);
 
   const [employeeSearchTerm, setEmployeeSearchTerm] = useState("");
@@ -125,6 +126,23 @@ export default function EmployeeManagement() {
       toast({ title: "Paid amount updated", description: "The account balance and salary history were updated." });
     },
     onError: (error: Error) => toast({ title: "Unable to update paid amount", description: error.message, variant: "destructive" }),
+  });
+
+  const deleteSalaryMutation = useMutation({
+    mutationFn: async (id: number) => {
+      const res = await apiRequest("DELETE", `/api/salaries/${id}`);
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/salaries"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/bank-accounts"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/finance/overview"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/finance/statement"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/employees/payroll-summary"] });
+      setSalaryToDelete(null);
+      toast({ title: "Salary payment deleted", description: "The payment was removed and the account balance was restored." });
+    },
+    onError: (error: Error) => toast({ title: "Unable to delete salary payment", description: error.message, variant: "destructive" }),
   });
 
   const saveAttendanceMutation = useMutation({
@@ -668,10 +686,22 @@ export default function EmployeeManagement() {
                           <TableCell className="whitespace-nowrap">{formattedDate}</TableCell>
                           <TableCell><span className="rounded-full bg-green-100 px-2 py-1 text-xs text-green-800">Paid</span></TableCell>
                         <TableCell className="text-right">
-                          <Button size="sm" variant="outline" onClick={() => openSalaryEdit(s)} data-testid={`button-edit-salary-${s.id}`}>
-                            <Pencil className="mr-1 h-4 w-4" />
-                            Edit Amount
-                          </Button>
+                          <div className="flex justify-end gap-2">
+                            <Button size="sm" variant="outline" onClick={() => openSalaryEdit(s)} data-testid={`button-edit-salary-${s.id}`}>
+                              <Pencil className="mr-1 h-4 w-4" />
+                              Edit Amount
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              className="text-destructive hover:bg-destructive hover:text-destructive-foreground"
+                              onClick={() => setSalaryToDelete({ ...s, empName })}
+                              data-testid={`button-delete-salary-${s.id}`}
+                            >
+                              <Trash2 className="mr-1 h-4 w-4" />
+                              Delete
+                            </Button>
+                          </div>
                         </TableCell>
                       </TableRow>
                     );
@@ -686,6 +716,37 @@ export default function EmployeeManagement() {
           </Card>
         </TabsContent>
       </Tabs>
+
+      <Dialog open={!!salaryToDelete} onOpenChange={(open) => { if (!open) setSalaryToDelete(null); }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Delete Salary Payment</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-4">
+            <p className="text-sm text-muted-foreground">
+              Are you sure you want to delete the salary payment of{" "}
+              <span className="font-semibold text-foreground">
+                Rs. {Number(salaryToDelete?.amount || 0).toLocaleString()}
+              </span>{" "}
+              for <span className="font-semibold text-foreground">{salaryToDelete?.empName}</span>?
+              This will restore the corresponding cash or bank account balance.
+            </p>
+            <div className="flex justify-end gap-2">
+              <Button variant="outline" onClick={() => setSalaryToDelete(null)} disabled={deleteSalaryMutation.isPending}>
+                Cancel
+              </Button>
+              <Button
+                variant="destructive"
+                onClick={() => salaryToDelete && deleteSalaryMutation.mutate(salaryToDelete.id)}
+                disabled={deleteSalaryMutation.isPending}
+                data-testid="button-confirm-delete-salary"
+              >
+                {deleteSalaryMutation.isPending ? "Deleting..." : "Delete Payment"}
+              </Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
