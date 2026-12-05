@@ -22,11 +22,12 @@ npm ci
 npm run build
 cd ..
 
-# 4. Enforce least-privilege ownership (code read-only for pos_app; backups writable)
+# 4. Enforce least-privilege ownership (code read-only for pos_app; backups writable; frontend/dist readable by Nginx)
 if id -u pos_app >/dev/null 2>&1; then
   mkdir -p "${APP_DIR}/backups"
   sudo chown -R root:pos_app "${APP_DIR}"
-  sudo chmod 750 "${APP_DIR}"
+  sudo chmod 755 "${APP_DIR}" "${APP_DIR}/frontend"
+  sudo chmod -R a+rX "${APP_DIR}/frontend/dist"
   [ -f "${APP_DIR}/.env" ] && sudo chown root:pos_app "${APP_DIR}/.env" && sudo chmod 640 "${APP_DIR}/.env"
   sudo chown -R pos_app:pos_app "${APP_DIR}/backups"
   sudo chmod 750 "${APP_DIR}/backups"
