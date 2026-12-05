@@ -1,25 +1,25 @@
-# Core FastAPI Framework & ASGI Server
-fastapi>=0.165.0
-uvicorn[standard]>=0.55.0
-python-multipart>=0.0.34
+# Core FastAPI Framework & ASGI Server (Pinned for deterministic production deploys)
+fastapi==0.165.0
+uvicorn[standard]==0.55.0
+python-multipart==0.0.34
 
 # Database & ORM
-sqlalchemy>=2.0.28,<2.1
-alembic>=1.20.1
-psycopg2-binary>=2.9.9
+sqlalchemy==2.0.28
+alembic==1.20.1
+psycopg2-binary==2.9.9
 
 # Data Validation & Environment Settings
-pydantic>=2.14.4
-pydantic-settings>=2.2.1
-python-dotenv>=1.0.0
+pydantic==2.14.4
+pydantic-settings==2.2.1
+python-dotenv==1.0.0
 
 # Security, Hashing & Cryptography
-PyJWT>=2.15.1
-bcrypt>=5.0.0
-cryptography>=42.0.0
+PyJWT==2.15.1
+bcrypt==5.0.0
+cryptography==42.0.0
 
 # ASN.1 (CVE-2026-119194..119197 fix)
-pyasn1>=0.6.5
+pyasn1==0.6.5
 
 # HTTP Client
-httpx>=0.27.0,<0.28.0
+httpx==0.27.2

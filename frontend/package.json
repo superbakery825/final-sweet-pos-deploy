@@ -1,5 +1,5 @@
 {
-  "name": "rest-express",
+  "name": "sweet-pos-frontend",
   "version": "1.0.0",
   "type": "module",
   "license": "MIT",
@@ -7,14 +7,7 @@
     "dev": "vite",
     "build": "vite build",
     "start": "vite preview",
-    "check": "tsc",
-    "test:payroll": "tsx --test test/employee-payroll.test.ts",
-    "test:employee-payments": "tsx --test test/employee-payment.integration.test.ts",
-    "test:finance-payments": "tsx --test test/finance-payment-history.integration.test.ts",
-    "test:cashbook": "tsx --test test/cashbook.integration.test.ts",
-    "test:held-purchases": "tsx --test test/held-purchase.integration.test.ts",
-    "test:auth": "tsx --test test/auth.integration.test.ts",
-    "db:push": "drizzle-kit push"
+    "check": "tsc"
   },
   "dependencies": {
     "@hookform/resolvers": "^3.10.0",
@@ -53,7 +46,6 @@
     "clsx": "^2.1.1",
     "cmdk": "^1.1.1",
     "date-fns": "^3.6.0",
-    "drizzle-zod": "^0.7.0",
     "embla-carousel-react": "^8.6.0",
     "framer-motion": "^11.13.1",
     "input-otp": "^1.4.2",
@@ -61,7 +53,6 @@
     "jspdf-autotable": "^5.0.8",
     "lucide-react": "^0.453.0",
     "next-themes": "^0.4.6",
-    "pg": "^8.16.3",
     "react": "^18.3.1",
     "react-day-picker": "^8.10.1",
     "react-dom": "^18.3.1",
@@ -74,33 +65,20 @@
     "tw-animate-css": "^1.2.5",
     "vaul": "^1.1.2",
     "wouter": "^3.3.5",
-    "ws": "^8.18.0",
     "zod": "^3.24.2",
     "zod-validation-error": "^3.4.0"
   },
   "devDependencies": {
     "@tailwindcss/typography": "^0.5.15",
-    "@tailwindcss/vite": "^4.1.18",
     "@types/node": "20.19.27",
     "@types/react": "^18.3.11",
     "@types/react-dom": "^18.3.1",
-    "@types/ws": "^8.5.13",
     "@vitejs/plugin-react": "^4.7.0",
     "autoprefixer": "^10.4.20",
-    "drizzle-kit": "^0.31.8",
     "esbuild": "^0.25.0",
     "postcss": "^8.5.6",
     "tailwindcss": "^3.4.17",
-    "tsx": "^4.20.5",
     "typescript": "5.6.3",
     "vite": "^7.3.0"
-  },
-  "overrides": {
-    "drizzle-kit": {
-      "@esbuild-kit/esm-loader": "npm:tsx@^4.20.4"
-    }
-  },
-  "optionalDependencies": {
-    "bufferutil": "^4.0.8"
   }
 }

@@ -17,7 +17,10 @@ import zipfile
 import hashlib
 import shutil
 import uuid
+import logging
 import threading
+
+_logger = logging.getLogger("sweetpos.backup_restore")
 from decimal import Decimal
 from datetime import datetime, date, timezone
 from pathlib import Path
@@ -228,7 +231,7 @@ def append_file_audit_log(file_path: Path, entry: Dict[str, Any]):
         with open(file_path, "w", encoding="utf-8") as f:
             json.dump(records, f, indent=2, default=str)
     except Exception as e:
-        print(f"Warning: Failed to write to audit log file {file_path}: {e}")
+        _logger.warning(f"Warning: Failed to write to audit log file {file_path}: {e}")
 
 def get_file_audit_logs(file_path: Path) -> List[Dict[str, Any]]:
     """Reads persistent audit records from file."""
@@ -283,7 +286,7 @@ def set_maintenance_mode(db: Session, is_active: bool, operation_id: Optional[st
         db.commit()
     except Exception as e:
         db.rollback()
-        print(f"Warning: Failed to update MaintenanceMode in DB: {e}")
+        _logger.warning(f"Warning: Failed to update MaintenanceMode in DB: {e}")
 
 def check_maintenance_mode(db: Session) -> Tuple[bool, Optional[str]]:
     """Checks whether maintenance mode is currently active from file or DB."""
@@ -385,7 +388,7 @@ def generate_complete_backup_archive(
                 zip_file.writestr(f"csv/{table_name}.csv", csv_bytes)
                 table_hashes[f"csv/{table_name}.csv"] = hashlib.sha256(csv_bytes).hexdigest()
             except Exception as e:
-                print(f"Warning: Failed to extract table {table_name}: {e}")
+                _logger.warning(f"Warning: Failed to extract table {table_name}: {e}")
                 table_counts[table_name] = 0
         snap_db.commit()
     finally:
@@ -446,7 +449,7 @@ def generate_complete_backup_archive(
         db.commit()
     except Exception as e:
         db.rollback()
-        print(f"Warning: Failed to record BackupHistory in DB: {e}")
+        _logger.warning(f"Warning: Failed to record BackupHistory in DB: {e}")
 
     # Dual audit log
     audit_record = {
@@ -837,7 +840,7 @@ def execute_database_restoration(
         except HTTPException:
             raise
         except Exception as e:
-            print(f"Advisory lock check note: {e}")
+            _logger.warning(f"Advisory lock check note: {e}")
 
     op_id = f"RST-{datetime.now().strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:6].upper()}"
     start_time = time.time()
@@ -1017,7 +1020,7 @@ def execute_database_restoration(
                     pass
                 db.commit()
         except Exception as e:
-            print(f"Sequence synchronization note: {e}")
+            _logger.warning(f"Sequence synchronization note: {e}")
             db.rollback()
 
         # Step 10: Invalidate all existing sessions
@@ -1071,7 +1074,7 @@ def execute_database_restoration(
             db.commit()
         except Exception as e:
             db.rollback()
-            print(f"Warning: Failed to log RestorationHistory to DB: {e}")
+            _logger.warning(f"Warning: Failed to log RestorationHistory to DB: {e}")
 
         # Record in persistent file audit log
         audit_entry = {

@@ -10,8 +10,8 @@ if [ -d "${APP_DIR}/.git" ]; then
   git -c safe.directory="${APP_DIR}" pull origin main
 fi
 
-# 1. Install/upgrade Python dependencies
-./venv/bin/pip install --upgrade -r requirements.txt
+# 1. Install pinned Python dependencies (no --upgrade to prevent unexpected breaking changes)
+./venv/bin/pip install -r requirements.txt
 
 # 2. Apply Alembic database migrations
 ./venv/bin/alembic -c backend/alembic.ini upgrade head
@@ -22,12 +22,14 @@ npm ci
 npm run build
 cd ..
 
-# 4. Ensure proper ownership for dedicated service account
+# 4. Enforce least-privilege ownership (code read-only for pos_app; backups writable)
 if id -u pos_app >/dev/null 2>&1; then
   mkdir -p "${APP_DIR}/backups"
-  sudo chown -R pos_app:pos_app "${APP_DIR}"
-  sudo chmod 755 "${APP_DIR}"
-  [ -f "${APP_DIR}/.env" ] && sudo chmod 640 "${APP_DIR}/.env"
+  sudo chown -R root:pos_app "${APP_DIR}"
+  sudo chmod 750 "${APP_DIR}"
+  [ -f "${APP_DIR}/.env" ] && sudo chown root:pos_app "${APP_DIR}/.env" && sudo chmod 640 "${APP_DIR}/.env"
+  sudo chown -R pos_app:pos_app "${APP_DIR}/backups"
+  sudo chmod 750 "${APP_DIR}/backups"
 fi
 
 # 5. Ensure no legacy automatic backup cron jobs or systemd timers remain active
@@ -37,9 +39,11 @@ fi
 sudo rm -f /etc/cron.d/sweet-pos-backup /etc/cron.daily/sweet-pos-backup
 sudo systemctl disable --now pos-backup.timer pos-backup.service >/dev/null 2>&1 || true
 
-# 6. Restart systemd service & reload Nginx
+# 6. Restart systemd service, verify health, & reload Nginx
 sudo systemctl daemon-reload
 sudo systemctl restart pos-backend.service
+sleep 2
+curl -sf http://127.0.0.1:8000/health >/dev/null || { echo "ERROR: Backend health check failed after restart!"; exit 1; }
 sudo nginx -t && sudo systemctl reload nginx
 
 echo "Sweet POS deployment complete."

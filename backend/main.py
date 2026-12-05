@@ -180,10 +180,10 @@ async def security_guard_middleware(request: Request, call_next: Callable) -> Re
     # Health, branding, status, and transliteration are intentionally public
     is_public = path in ("/api", "/api/health", "/api/auth/status", "/api/auth/branding", "/api/auth/login", "/api/auth/setup") or path.startswith("/api/transliterate-urdu")
 
-    # 1. Rate Limiting for Public Urdu Transliteration
+    # 1. Rate Limiting for Public Urdu Transliteration (offloaded from event loop)
     if path.startswith("/api/transliterate-urdu"):
         client_ip = get_client_ip(request)
-        is_blocked, retry_after = check_urdu_rate_limit(client_ip)
+        is_blocked, retry_after = await run_in_threadpool(check_urdu_rate_limit, client_ip)
         if is_blocked:
             return Response(
                 content=f'{{"detail": "Rate limit exceeded. Maximum 45 requests per minute allowed. Retry after {retry_after} seconds."}}',
@@ -193,29 +193,54 @@ async def security_guard_middleware(request: Request, call_next: Callable) -> Re
             )
         return await call_next(request)
 
-    # 2. Extract and authenticate active session (if present)
+    # 2. Extract JWT claims and determine required permission upfront
     token = request.cookies.get("session")
     active_jti = None
-    auth_user = None
-    
+    jwt_username = None
+
     if token:
         try:
             payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
-            username = payload.get("sub")
+            jwt_username = payload.get("sub")
             active_jti = payload.get("jti")
-            if username and active_jti:
-                with SessionLocal() as db:
-                    # Verify session is not revoked in database
-                    session_rec = db.query(AuthSession).filter(
-                        AuthSession.jti == active_jti,
-                        AuthSession.is_revoked == False
-                    ).first()
-                    if session_rec:
-                        u = db.query(AuthUser).filter(AuthUser.id == session_rec.user_id, AuthUser.is_active == True).first()
-                        if u:
-                            auth_user = u
         except JWTError:
             pass
+
+    is_auth_self_service = path in (
+        "/api/auth/me",
+        "/api/auth/logout",
+        "/api/auth/refresh",
+        "/api/auth/ping-activity",
+        "/api/auth/csrf-token",
+    )
+    required_perm = None
+    if not is_public and not is_auth_self_service and path.startswith("/api/"):
+        required_perm = resolve_required_permission(method, path)
+
+    # Single offloaded DB checkout for session verification + granular permission check
+    auth_user_id = None
+    has_perm = True
+    if jwt_username and active_jti:
+        def _verify_session_and_perm():
+            with SessionLocal() as db:
+                session_rec = db.query(AuthSession).filter(
+                    AuthSession.jti == active_jti,
+                    AuthSession.is_revoked == False
+                ).first()
+                if not session_rec:
+                    return None, False
+                u = db.query(AuthUser).filter(
+                    AuthUser.id == session_rec.user_id,
+                    AuthUser.is_active == True
+                ).first()
+                if not u:
+                    return None, False
+                perm_ok = True
+                if required_perm:
+                    perm_ok = verify_user_has_permission(u, required_perm, db)
+                return u.id, perm_ok
+
+        auth_user_id, has_perm = await run_in_threadpool(_verify_session_and_perm)
 
     # 3. CSRF Protection for State-Changing Requests (POST, PUT, PATCH, DELETE)
     # Login, setup, status, branding, logout, and csrf-token retrieval are exempt (logout must work even on expired cookies)
@@ -235,42 +260,28 @@ async def security_guard_middleware(request: Request, call_next: Callable) -> Re
                 )
 
     # 4. Granular Permission Enforcement (Fail-Closed)
-    is_auth_self_service = path in (
-        "/api/auth/me",
-        "/api/auth/logout",
-        "/api/auth/refresh",
-        "/api/auth/ping-activity",
-        "/api/auth/csrf-token",
-    )
-    if not is_public and not is_auth_self_service and path.startswith("/api/"):
-        required_perm = resolve_required_permission(method, path)
-        if required_perm:
-            if not auth_user:
-                return Response(
-                    content='{"detail": "Authentication required. Active session required."}',
-                    status_code=401,
-                    media_type="application/json"
-                )
-            def _check_perm():
-                with SessionLocal() as db:
-                    return verify_user_has_permission(auth_user, required_perm, db)
-            has_perm = await run_in_threadpool(_check_perm)
-            if not has_perm:
-                return Response(
-                    content=f'{{"detail": "Access denied: Missing required permission \'{required_perm}\'."}}',
-                    status_code=403,
-                    media_type="application/json"
-                )
+    if required_perm:
+        if auth_user_id is None:
+            return Response(
+                content='{"detail": "Authentication required. Active session required."}',
+                status_code=401,
+                media_type="application/json"
+            )
+        if not has_perm:
+            return Response(
+                content=f'{{"detail": "Access denied: Missing required permission \'{required_perm}\'."}}',
+                status_code=403,
+                media_type="application/json"
+            )
 
-    # 5. User-Keyed Financial Rate Limiting (TASK 3)
+    # 5. User-Keyed Financial Rate Limiting (TASK 3, offloaded from event loop)
     # Covers sensitive mutations: Sales, Purchases, Held transactions, Returns, Payments, Expenses
     is_financial_mutation = method in ("POST", "PUT", "DELETE") and (
         path.startswith(("/api/sales", "/api/purchases", "/api/held-sales", "/api/held-purchases", "/api/sale-returns", "/api/purchase-returns", "/api/finance/payments", "/api/expenses", "/api/finance/transfers", "/api/finance/journal"))
     )
     if is_financial_mutation:
         client_ip = get_client_ip(request)
-        user_id = auth_user.id if auth_user else None
-        is_blocked, retry_after, reason = check_financial_rate_limit(user_id, client_ip)
+        is_blocked, retry_after, reason = await run_in_threadpool(check_financial_rate_limit, auth_user_id, client_ip)
         if is_blocked:
             return Response(
                 content=f'{{"detail": "{reason}"}}',
@@ -299,7 +310,7 @@ async def add_security_headers(request: Request, call_next: Callable) -> Respons
     response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
     response.headers["Content-Security-Policy"] = (
         "default-src 'self'; "
-        "script-src 'self' 'unsafe-inline'; "
+        "script-src 'self'; "
         "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
         "font-src 'self' data: https://fonts.gstatic.com; "
         "img-src 'self' data: blob:; "
