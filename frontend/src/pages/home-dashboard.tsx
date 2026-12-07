@@ -126,32 +126,27 @@ export default function HomeDashboard() {
   const { data: profitSummary } = useQuery<any>({
     queryKey: ["/api/reports/profit-summary", startDate, endDate],
     queryFn: () => apiRequest("GET", `/api/reports/profit-summary${dateQuery}`).then((res) => res.json()).catch(() => []),
-    staleTime: 0,
-    refetchOnMount: "always",
+    staleTime: 30_000,
   });
   const { data: sales = [] } = useQuery<any[]>({
     queryKey: [api.sales.list.path, startDate, endDate],
     queryFn: () => apiRequest("GET", `${api.sales.list.path}${dateQuery}`).then(async (response) => { const res = await response.json(); return Array.isArray(res) ? res : (res?.items || []); }).catch(() => []),
-    staleTime: 0,
-    refetchOnMount: "always",
+    staleTime: 30_000,
   });
   const { data: purchases = [] } = useQuery<any[]>({
     queryKey: [api.purchases.list.path, startDate, endDate],
     queryFn: () => apiRequest("GET", `${api.purchases.list.path}${dateQuery}`).then((res) => res.json()).catch(() => []),
-    staleTime: 0,
-    refetchOnMount: "always",
+    staleTime: 30_000,
   });
   const { data: expenses = [] } = useQuery<any[]>({
     queryKey: [api.expenses.list.path, startDate, endDate],
     queryFn: () => apiRequest("GET", `${api.expenses.list.path}${dateQuery}`).then((res) => res.json()).catch(() => []),
-    staleTime: 0,
-    refetchOnMount: "always",
+    staleTime: 30_000,
   });
   const { data: items = [] } = useQuery<any[]>({
     queryKey: [api.items.list.path],
     queryFn: () => apiRequest("GET", api.items.list.path).then((res) => res.json()).catch(() => []),
-    staleTime: 0,
-    refetchOnMount: "always",
+    staleTime: 60_000,
   });
   const saleRows = sales.filter((row) => row._entryType !== "sale_return");
   const saleReturns = sales.filter((row) => row._entryType === "sale_return");

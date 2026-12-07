@@ -43,8 +43,15 @@ sudo systemctl disable --now pos-backup.timer pos-backup.service >/dev/null 2>&1
 # 6. Restart systemd service, verify health, & reload Nginx
 sudo systemctl daemon-reload
 sudo systemctl restart pos-backend.service
-sleep 2
-curl -sf http://127.0.0.1:8000/health >/dev/null || { echo "ERROR: Backend health check failed after restart!"; exit 1; }
+HEALTH_OK=0
+for i in $(seq 1 15); do
+  if curl -sf http://127.0.0.1:8000/health >/dev/null; then
+    HEALTH_OK=1
+    break
+  fi
+  sleep 1
+done
+[ "${HEALTH_OK}" -eq 1 ] || { echo "ERROR: Backend health check failed after restart!"; exit 1; }
 sudo nginx -t && sudo systemctl reload nginx
 
 echo "Sweet POS deployment complete."

@@ -62,13 +62,18 @@ export default function SaleHistoryPage() {
     queryKey: ["/api/settings/company"],
   });
 
-  const queryParams = `?startDate=${startDate}&endDate=${endDate}${receiptQuery.trim() ? `&receiptNumber=${encodeURIComponent(receiptQuery.trim())}` : ""}`;
+  const [debouncedReceiptQuery, setDebouncedReceiptQuery] = useState(receiptQuery);
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedReceiptQuery(receiptQuery), 300);
+    return () => clearTimeout(t);
+  }, [receiptQuery]);
+
+  const queryParams = `?startDate=${startDate}&endDate=${endDate}${debouncedReceiptQuery.trim() ? `&receiptNumber=${encodeURIComponent(debouncedReceiptQuery.trim())}` : ""}`;
 
   const { data: salesList = [], isLoading, refetch, isFetching } = useQuery<any[]>({
-    queryKey: [api.sales.list.path, startDate, endDate, receiptQuery],
+    queryKey: [api.sales.list.path, startDate, endDate, debouncedReceiptQuery],
     queryFn: () => fetch(api.sales.list.path + queryParams).then(async (r) => { if (!r.ok) return []; const res = await r.json(); return Array.isArray(res) ? res : (res?.items || []); }),
-    staleTime: 0,
-    refetchOnMount: "always",
+    staleTime: 15_000,
   });
 
   const { data: items = [] } = useQuery<Item[]>({

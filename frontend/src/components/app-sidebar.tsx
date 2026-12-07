@@ -42,27 +42,27 @@ export function AppSidebar() {
   const { data: reminders = [] } = useQuery<Reminder[]>({
     queryKey: ["/api/notifications/reminders"],
     enabled: canViewNotifications,
-    staleTime: 0,
-    refetchInterval: 10_000,
-    refetchIntervalInBackground: true,
+    staleTime: 30_000,
+    refetchInterval: 60_000,
+    refetchIntervalInBackground: false,
   });
   const { data: reorderAlerts = [] } = useQuery<any[]>({
     queryKey: ["/api/notifications/reorder-alerts"],
     enabled: canViewNotifications,
-    staleTime: 0,
-    refetchInterval: 30_000,
+    staleTime: 60_000,
+    refetchInterval: 120_000,
   });
   const { data: expiryAlerts = [] } = useQuery<any[]>({
     queryKey: ["/api/notifications/expiry-alerts"],
     enabled: canViewNotifications,
-    staleTime: 0,
-    refetchInterval: 30_000,
+    staleTime: 60_000,
+    refetchInterval: 120_000,
   });
   const { data: customerBalanceReminders = [] } = useQuery<any[]>({
     queryKey: ["/api/notifications/customer-balance-reminders"],
     enabled: canViewNotifications,
-    staleTime: 0,
-    refetchInterval: 30_000,
+    staleTime: 60_000,
+    refetchInterval: 120_000,
   });
 
   useEffect(() => {

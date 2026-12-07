@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
 from typing import List, Optional, Dict, Any
@@ -199,15 +199,23 @@ def serialize_item(item: models.Item) -> Dict[str, Any]:
     }
 
 @router.get("/items")
-def get_items(db: Session = Depends(get_db)):
+def get_items(
+    limit: Optional[int] = Query(None, ge=1, le=5000),
+    offset: int = Query(0, ge=0),
+    db: Session = Depends(get_db),
+):
     from sqlalchemy.orm import selectinload
-    items = (
+    query = (
         db.query(models.Item)
         .options(selectinload(models.Item.prices))
         .filter(models.Item.is_active == True)
         .order_by(models.Item.name)
-        .all()
     )
+    if offset:
+        query = query.offset(offset)
+    if limit is not None:
+        query = query.limit(limit)
+    items = query.all()
     return [serialize_item(item) for item in items]
 
 @router.get("/items/{item_id}")

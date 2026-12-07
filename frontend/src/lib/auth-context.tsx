@@ -426,6 +426,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     // Heartbeat & Idle Watchdog (Checks every 15 seconds)
     // 30 min idle timeout = 1800s. Warning displays at 28 min (1680s).
+    let lastRefreshAt = Date.now();
     const watchdogTimer = setInterval(async () => {
       const now = Date.now();
       const elapsedSeconds = Math.floor((now - lastActivityRef.current) / 1000);
@@ -455,17 +456,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setWarningOpen(false);
       }
 
-      // 3. Periodic active keep-alive (every 10 min, ONLY IF employee is actively using terminal)
+      // 3. Periodic active keep-alive (at most once every 10 min, ONLY IF employee is actively using terminal)
       // If idle for more than 10 minutes, do NOT refresh (prevents unattended overnight renewal)
-      if (elapsedSeconds < 10 * 60) {
-        // Refresh every 10 min window
-        const minuteMod = new Date().getMinutes() % 10;
-        if (minuteMod === 0) {
-          try {
-            await getJson("/api/auth/refresh", { method: "POST" });
-          } catch {
-            // Expired or revoked on server
-          }
+      if (elapsedSeconds < 10 * 60 && now - lastRefreshAt >= 10 * 60 * 1000) {
+        lastRefreshAt = now;
+        try {
+          await getJson("/api/auth/refresh", { method: "POST" });
+        } catch {
+          // Expired or revoked on server
         }
       }
     }, 15000);

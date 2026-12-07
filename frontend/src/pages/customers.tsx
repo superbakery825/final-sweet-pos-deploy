@@ -40,10 +40,17 @@ export default function CustomersPage() {
     bankAccountId: "",
   });
 
-  const customerQueryParams = searchQuery ? `?search=${encodeURIComponent(searchQuery)}` : "";
+  const [debouncedSearchQuery, setDebouncedSearchQuery] = useState(searchQuery);
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedSearchQuery(searchQuery), 300);
+    return () => clearTimeout(t);
+  }, [searchQuery]);
+
+  const customerQueryParams = debouncedSearchQuery ? `?search=${encodeURIComponent(debouncedSearchQuery)}` : "";
   const { data: customers = [], isLoading: isLoadingCustomers } = useQuery<any[]>({
-    queryKey: [api.customers.list.path, searchQuery],
+    queryKey: [api.customers.list.path, debouncedSearchQuery],
     queryFn: () => fetch(api.customers.list.path + customerQueryParams).then(async (r) => { if (!r.ok) return []; return r.json(); }),
+    staleTime: 30_000,
   });
 
   const filteredCustomers = customers.filter((c: any) =>

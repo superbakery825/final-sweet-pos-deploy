@@ -28,9 +28,9 @@ export function ReminderAlert() {
   const { data: reminders = [] } = useQuery<Reminder[]>({
     queryKey: ["/api/notifications/reminders"],
     enabled: canViewReminders,
-    staleTime: 0,
-    refetchInterval: 10_000,
-    refetchIntervalInBackground: true,
+    staleTime: 30_000,
+    refetchInterval: 60_000,
+    refetchIntervalInBackground: false,
   });
 
   const dueReminder = useMemo(() => {

@@ -1156,18 +1156,39 @@ def get_purchases(
     else:
         end_val = now_local.replace(hour=23, minute=59, second=59, microsecond=999999)
 
-    purchases = db.query(models.Purchase).filter(
-        models.Purchase.date >= start_val,
-        models.Purchase.date <= end_val
-    ).order_by(models.Purchase.date.desc(), models.Purchase.id.desc()).all()
+    from sqlalchemy.orm import selectinload, joinedload
+    purchases = (
+        db.query(models.Purchase)
+        .options(
+            selectinload(models.Purchase.items).joinedload(models.PurchaseItem.item),
+            joinedload(models.Purchase.vendor),
+            joinedload(models.Purchase.customer),
+            joinedload(models.Purchase.bank_account),
+        )
+        .filter(
+            models.Purchase.date >= start_val,
+            models.Purchase.date <= end_val,
+        )
+        .order_by(models.Purchase.date.desc(), models.Purchase.id.desc())
+        .all()
+    )
 
     results = [serialize_purchase(p) for p in purchases]
 
     if include_returns:
-        returns = db.query(models.PurchaseReturn).filter(
-            models.PurchaseReturn.date >= start_val,
-            models.PurchaseReturn.date <= end_val
-        ).order_by(models.PurchaseReturn.date.desc(), models.PurchaseReturn.id.desc()).all()
+        returns = (
+            db.query(models.PurchaseReturn)
+            .options(
+                selectinload(models.PurchaseReturn.items).joinedload(models.PurchaseReturnItem.item),
+                joinedload(models.PurchaseReturn.vendor),
+            )
+            .filter(
+                models.PurchaseReturn.date >= start_val,
+                models.PurchaseReturn.date <= end_val,
+            )
+            .order_by(models.PurchaseReturn.date.desc(), models.PurchaseReturn.id.desc())
+            .all()
+        )
 
         for r in returns:
             r_items = []

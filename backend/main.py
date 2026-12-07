@@ -17,6 +17,7 @@ from typing import Callable, Dict, List
 from dotenv import load_dotenv
 from fastapi import FastAPI, Depends, Request, HTTPException, Response
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse
 
@@ -76,6 +77,9 @@ app = FastAPI(
     openapi_url=None if IS_PRODUCTION else "/openapi.json",
     lifespan=lifespan,
 )
+
+# Compress JSON/text responses >= 500 bytes to cut transfer size over high-RTT links
+app.add_middleware(GZipMiddleware, minimum_size=500)
 
 # -----------------------------------------------------------------------------
 # 2. REQUEST BODY SIZE LIMITATION & RATE LIMITING MIDDLEWARE

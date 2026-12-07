@@ -186,6 +186,7 @@ function DayClosingTab() {
 }
 
 export default function ReportsPage() {
+  const [activeTab, setActiveTab] = useState("all-time");
   const [startDate, setStartDate] = useState(format(new Date(), "yyyy-MM-01"));
   const [endDate, setEndDate] = useState(format(new Date(), "yyyy-MM-dd"));
   const [saleItemSearch, setSaleItemSearch] = useState("");
@@ -195,22 +196,32 @@ export default function ReportsPage() {
   const { data: allTimeProfit } = useQuery<ProfitSummary>({
     queryKey: ["/api/reports/profit-summary", "all-time"],
     queryFn: () => fetch("/api/reports/profit-summary").then(async (response) => { if (!response.ok) return []; return response.json(); }),
+    enabled: activeTab === "all-time",
+    staleTime: 60_000,
   });
   const { data: dateRangeProfit } = useQuery<ProfitSummary>({
     queryKey: ["/api/reports/profit-summary", startDate, endDate],
     queryFn: () => fetch(`/api/reports/profit-summary${dateQuery}`).then(async (response) => { if (!response.ok) return []; return response.json(); }),
+    enabled: activeTab === "date-profit",
+    staleTime: 60_000,
   });
   const { data: profitInvoices = [], isLoading: loadingProfitInvoices } = useQuery<any[]>({
     queryKey: ["/api/reports/profit-invoices", startDate, endDate],
     queryFn: () => fetch(`/api/reports/profit-invoices${dateQuery}`).then(async (response) => { if (!response.ok) return []; return response.json(); }),
+    enabled: activeTab === "date-profit",
+    staleTime: 60_000,
   });
   const { data: saleInvoiceItems = [], isLoading: loadingSaleItems } = useQuery<any[]>({
     queryKey: ["/api/reports/sale-invoice-items", startDate, endDate],
     queryFn: () => fetch(`/api/reports/sale-invoice-items${dateQuery}`).then(async (response) => { if (!response.ok) return []; return response.json(); }),
+    enabled: activeTab === "sale-items",
+    staleTime: 60_000,
   });
   const { data: purchaseInvoiceItems = [], isLoading: loadingPurchaseItems } = useQuery<any[]>({
     queryKey: ["/api/reports/purchase-invoice-items", startDate, endDate],
     queryFn: () => fetch(`/api/reports/purchase-invoice-items${dateQuery}`).then(async (response) => { if (!response.ok) return []; return response.json(); }),
+    enabled: activeTab === "purchase-items",
+    staleTime: 60_000,
   });
   const filteredSaleInvoiceItems = saleInvoiceItems.filter((row) =>
     row.itemName.toLowerCase().includes(saleItemSearch.toLowerCase())
@@ -230,7 +241,7 @@ export default function ReportsPage() {
         <p className="mt-1 text-muted-foreground">Profit summaries and item-level sale and purchase invoice reports.</p>
       </div>
 
-      <Tabs defaultValue="all-time" className="w-full">
+      <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
         <TabsList className="h-auto flex-wrap justify-start gap-1">
           <TabsTrigger value="all-time" className="gap-2"><BarChart3 className="h-4 w-4" /> Total Profit (All Time)</TabsTrigger>
           <TabsTrigger value="date-profit" className="gap-2"><CalendarRange className="h-4 w-4" /> Profit Between Dates</TabsTrigger>

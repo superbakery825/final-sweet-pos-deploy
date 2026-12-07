@@ -26,7 +26,8 @@ from backend.api.auth import get_current_user
 
 @router.get("/notifications/reorder-alerts")
 def get_reorder_alerts(db: Session = Depends(get_db)):
-    items = db.query(models.Item).filter(
+    from sqlalchemy.orm import joinedload
+    items = db.query(models.Item).options(joinedload(models.Item.category)).filter(
         models.Item.is_active == True,
         or_(
             and_(
@@ -101,11 +102,19 @@ def get_expiry_alerts(db: Session = Depends(get_db)):
         })
 
     # 2. Check PurchaseItem for any other batches of items not yet included
-    p_items = db.query(models.PurchaseItem).join(models.Item, models.PurchaseItem.item_id == models.Item.id).filter(
-        models.Item.is_active == True,
-        models.PurchaseItem.expiry_date.isnot(None),
-        models.PurchaseItem.expiry_date <= cutoff_date
-    ).order_by(models.PurchaseItem.expiry_date.asc()).all()
+    from sqlalchemy.orm import joinedload
+    p_items = (
+        db.query(models.PurchaseItem)
+        .options(joinedload(models.PurchaseItem.item))
+        .join(models.Item, models.PurchaseItem.item_id == models.Item.id)
+        .filter(
+            models.Item.is_active == True,
+            models.PurchaseItem.expiry_date.isnot(None),
+            models.PurchaseItem.expiry_date <= cutoff_date
+        )
+        .order_by(models.PurchaseItem.expiry_date.asc())
+        .all()
+    )
 
     for pi in p_items:
         it = pi.item
@@ -856,7 +865,16 @@ def get_sale_invoice_items(
     end_date: Optional[str] = Query(None, alias="endDate"),
     db: Session = Depends(get_db)
 ):
-    query = db.query(models.SaleItem).join(models.Sale, models.SaleItem.sale_id == models.Sale.id)
+    from sqlalchemy.orm import joinedload
+    query = (
+        db.query(models.SaleItem)
+        .options(
+            joinedload(models.SaleItem.sale).joinedload(models.Sale.customer),
+            joinedload(models.SaleItem.sale).joinedload(models.Sale.vendor),
+            joinedload(models.SaleItem.item),
+        )
+        .join(models.Sale, models.SaleItem.sale_id == models.Sale.id)
+    )
     if start_date:
         query = query.filter(models.Sale.date >= start_date)
     if end_date:
@@ -896,7 +914,15 @@ def get_purchase_invoice_items(
     end_date: Optional[str] = Query(None, alias="endDate"),
     db: Session = Depends(get_db)
 ):
-    query = db.query(models.PurchaseItem).join(models.Purchase, models.PurchaseItem.purchase_id == models.Purchase.id)
+    from sqlalchemy.orm import joinedload
+    query = (
+        db.query(models.PurchaseItem)
+        .options(
+            joinedload(models.PurchaseItem.purchase).joinedload(models.Purchase.vendor),
+            joinedload(models.PurchaseItem.item),
+        )
+        .join(models.Purchase, models.PurchaseItem.purchase_id == models.Purchase.id)
+    )
     if start_date:
         query = query.filter(models.Purchase.date >= start_date)
     if end_date:
@@ -1187,19 +1213,25 @@ def get_day_closing(date: str = Query(...), db: Session = Depends(get_db)):
     day_start = f"{biz_date} 00:00:00"
     day_end = f"{biz_date} 23:59:59"
 
-    sales_query = db.query(models.Sale).filter(
+    sales_agg = db.query(
+        func.count(models.Sale.id),
+        func.coalesce(func.sum(models.Sale.total_amount), 0),
+    ).filter(
         models.Sale.date >= day_start,
-        models.Sale.date <= day_end
-    ).all()
-    sales_count = len(sales_query)
-    sales_total = sum(float(s.total_amount or 0) for s in sales_query)
+        models.Sale.date <= day_end,
+    ).one()
+    sales_count = int(sales_agg[0] or 0)
+    sales_total = float(sales_agg[1] or 0)
 
-    purchases_query = db.query(models.Purchase).filter(
+    purchases_agg = db.query(
+        func.count(models.Purchase.id),
+        func.coalesce(func.sum(models.Purchase.total_amount), 0),
+    ).filter(
         models.Purchase.date >= day_start,
-        models.Purchase.date <= day_end
-    ).all()
-    purchases_count = len(purchases_query)
-    purchases_total = sum(float(p.total_amount or 0) for p in purchases_query)
+        models.Purchase.date <= day_end,
+    ).one()
+    purchases_count = int(purchases_agg[0] or 0)
+    purchases_total = float(purchases_agg[1] or 0)
 
     sale_returns_query = db.query(models.SaleReturn).filter(
         models.SaleReturn.date >= day_start,
