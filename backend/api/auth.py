@@ -455,6 +455,24 @@ class SetupRequest(BaseModel):
             raise ValueError(err)
         return v
 
+DEFAULT_ROLES = [
+    ("admin", "Administrator"),
+    ("worker", "Worker"),
+]
+
+
+def ensure_default_roles(db: Session) -> None:
+    """Ensures built-in system roles (admin, worker) exist in auth_roles."""
+    existing = {r.name for r in db.query(AuthRole).all()}
+    created = False
+    for name, label in DEFAULT_ROLES:
+        if name not in existing:
+            db.add(AuthRole(name=name, label=label, is_system=True))
+            created = True
+    if created:
+        db.commit()
+
+
 @router.post("/setup")
 def auth_setup(data: SetupRequest, request: Request, response: Response, db: Session = Depends(get_db)):
     """Initial onboarding endpoint for creating the first system administrator."""
@@ -463,13 +481,9 @@ def auth_setup(data: SetupRequest, request: Request, response: Response, db: Ses
     if db.query(AuthUser).count() > 0:
         raise HTTPException(status_code=409, detail="Initial setup has already been completed.")
 
-    # Create admin role if not present
+    # Ensure built-in roles (admin, worker) exist
+    ensure_default_roles(db)
     admin_role = db.query(AuthRole).filter(AuthRole.name == "admin").first()
-    if not admin_role:
-        admin_role = AuthRole(name="admin", label="Administrator", is_system=True)
-        db.add(admin_role)
-        db.commit()
-        db.refresh(admin_role)
 
     user = AuthUser(
         username=data.username.lower().strip(),
@@ -885,7 +899,8 @@ class UserCreateReq(BaseModel):
 
 @router.get("/roles")
 def get_roles(admin: AuthUser = Depends(require_admin), db: Session = Depends(get_db)):
-    """Retrieves all defined user roles (read-only)."""
+    """Retrieves all defined user roles, ensuring built-in roles exist."""
+    ensure_default_roles(db)
     return db.query(AuthRole).all()
 
 @router.get("/users")
@@ -926,6 +941,7 @@ def create_user(data: UserCreateReq, admin: AuthUser = Depends(require_admin), d
     if db.query(AuthUser).filter(AuthUser.username == data.username.lower().strip()).first():
         raise HTTPException(status_code=400, detail="Username already exists.")
 
+    ensure_default_roles(db)
     role = db.query(AuthRole).filter(AuthRole.name == data.roleName).first()
     if not role:
         raise HTTPException(status_code=400, detail="Invalid role specified.")
@@ -992,6 +1008,7 @@ def update_user(user_id: int, data: UserUpdateReq, admin: AuthUser = Depends(req
 
     # Role update
     if data.roleName:
+        ensure_default_roles(db)
         role = db.query(AuthRole).filter(AuthRole.name == data.roleName).first()
         if role:
             db.query(AuthUserRole).filter(AuthUserRole.user_id == user_id).delete()
