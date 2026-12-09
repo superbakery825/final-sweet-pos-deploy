@@ -270,6 +270,7 @@ def serialize_vendor(v: Vendor, db: Optional[Session] = None) -> Dict[str, Any]:
     }
 
 def serialize_employee(emp: Employee) -> Dict[str, Any]:
+    latest_eff = emp.salary_history[-1].effective_from if emp.salary_history else emp.joining_date
     return {
         "id": emp.id,
         "name": emp.name,
@@ -283,6 +284,8 @@ def serialize_employee(emp: Employee) -> Dict[str, Any]:
         "previousBalance": float(emp.previous_balance or 0),
         "previous_balance": float(emp.previous_balance or 0),
         "salary": float(emp.salary or 0),
+        "salaryEffectiveDate": latest_eff.isoformat() if latest_eff else None,
+        "salary_effective_date": latest_eff.isoformat() if latest_eff else None,
         "joiningDate": emp.joining_date.isoformat() if emp.joining_date else None,
         "joining_date": emp.joining_date.isoformat() if emp.joining_date else None,
         "relievingDate": emp.relieving_date.isoformat() if emp.relieving_date else None,
@@ -2174,7 +2177,7 @@ def update_employee(id: int, employee: EmployeeUpdate, db: Session = Depends(get
         ).order_by(EmployeeSalaryHistory.effective_from.desc()).first()
         if latest_hist:
             update_data["salary"] = latest_hist.salary
-    elif joining_moved_back or (eff_date is not None and existing_history and eff_date < existing_history[0].effective_from):
+    elif joining_moved_back or eff_date is not None:
         if eff_date is not None and effective_joining_date and eff_date < effective_joining_date:
             raise HTTPException(
                 status_code=400,
@@ -2182,13 +2185,12 @@ def update_employee(id: int, employee: EmployeeUpdate, db: Session = Depends(get
             )
         if existing_history:
             earliest = existing_history[0]
-            target_start = None
-            if eff_date is not None and eff_date < earliest.effective_from:
-                target_start = eff_date
+            if len(existing_history) == 1 and eff_date is not None:
+                earliest.effective_from = eff_date
+            elif eff_date is not None and eff_date < earliest.effective_from:
+                earliest.effective_from = eff_date
             elif joining_moved_back and new_joining_date < earliest.effective_from:
-                target_start = new_joining_date
-            if target_start is not None:
-                earliest.effective_from = target_start
+                earliest.effective_from = new_joining_date
         else:
             db.add(EmployeeSalaryHistory(
                 employee_id=id,

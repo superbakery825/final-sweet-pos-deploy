@@ -176,7 +176,12 @@ export default function EmployeeManagement() {
   const openEditDialog = (emp: Employee) => {
     setSelectedEmployee(emp);
     setOriginalSalary(String(emp.salary ?? "0"));
-    setSalaryEffectiveDate(format(new Date(), "yyyy-MM-dd"));
+    const existingEffDate = safeFormatDate(
+      (emp as any).salaryEffectiveDate || (emp as any).salary_effective_date || emp.joiningDate || (emp as any).joining_date,
+      "yyyy-MM-dd",
+      format(new Date(), "yyyy-MM-dd")
+    );
+    setSalaryEffectiveDate(existingEffDate);
     setSalaryEffectiveDateTouched(false);
     setEditDialogOpen(true);
   };
