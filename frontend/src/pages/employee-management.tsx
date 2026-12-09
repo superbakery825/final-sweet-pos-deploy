@@ -39,7 +39,9 @@ export default function EmployeeManagement() {
   const [draft, setDraft] = useState<AttendanceDraft>({});
   const [editDialogOpen, setEditDialogOpen] = useState(false);
   const [selectedEmployee, setSelectedEmployee] = useState<Employee | null>(null);
+  const [originalSalary, setOriginalSalary] = useState("");
   const [salaryEffectiveDate, setSalaryEffectiveDate] = useState(format(new Date(), "yyyy-MM-dd"));
+  const [salaryEffectiveDateTouched, setSalaryEffectiveDateTouched] = useState(false);
   const [salaryStartDate, setSalaryStartDate] = useState(format(new Date(), "yyyy-MM-dd"));
   const [salaryEndDate, setSalaryEndDate] = useState(format(new Date(), "yyyy-MM-dd"));
   const [salaryNameFilter, setSalaryNameFilter] = useState("");
@@ -104,6 +106,7 @@ export default function EmployeeManagement() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/employees"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/attendance"] });
       queryClient.invalidateQueries({ queryKey: ["/api/employees/payroll-summary"] });
       toast({ title: "Employee updated" });
     },
@@ -172,7 +175,9 @@ export default function EmployeeManagement() {
 
   const openEditDialog = (emp: Employee) => {
     setSelectedEmployee(emp);
+    setOriginalSalary(String(emp.salary ?? "0"));
     setSalaryEffectiveDate(format(new Date(), "yyyy-MM-dd"));
+    setSalaryEffectiveDateTouched(false);
     setEditDialogOpen(true);
   };
 
@@ -375,7 +380,7 @@ export default function EmployeeManagement() {
                 <div className="space-y-1"><Label>CNIC</Label><Input value={selectedEmployee.cnicNumber || (selectedEmployee as any).cnic_number || ""} onChange={(e) => setSelectedEmployee({ ...selectedEmployee, cnicNumber: e.target.value, cnic_number: e.target.value } as any)} placeholder="12345-1234567-1" /></div>
                 <div className="col-span-2 space-y-1"><Label>Address</Label><Input value={selectedEmployee.address || ""} onChange={(e) => setSelectedEmployee({ ...selectedEmployee, address: e.target.value })} placeholder="Street, area, city" /></div>
                 <div className="space-y-1"><Label>Monthly Salary</Label><Input type="number" value={selectedEmployee.salary} onChange={(e) => setSelectedEmployee({ ...selectedEmployee, salary: e.target.value })} /></div>
-                <div className="space-y-1"><Label>Salary Effective Date</Label><Input type="date" value={salaryEffectiveDate} onChange={(e) => setSalaryEffectiveDate(e.target.value)} /></div>
+                <div className="space-y-1"><Label>Salary Effective Date</Label><Input type="date" value={salaryEffectiveDate} onChange={(e) => { setSalaryEffectiveDate(e.target.value); setSalaryEffectiveDateTouched(true); }} /></div>
                 <div className="space-y-1"><Label>Previous Balance</Label><Input type="number" value={selectedEmployee.previousBalance ?? (selectedEmployee as any).previous_balance ?? "0"} onChange={(e) => setSelectedEmployee({ ...selectedEmployee, previousBalance: e.target.value })} /></div>
                 <div className="space-y-1"><Label>Joining Date</Label><Input type="date" value={safeFormatDate(selectedEmployee.joiningDate || (selectedEmployee as any).joining_date, "yyyy-MM-dd")} onChange={(e) => setSelectedEmployee({ ...selectedEmployee, joiningDate: e.target.value })} /></div>
                 <div className="col-span-2 space-y-1"><Label>Relieving Date</Label><Input type="date" value={safeFormatDate(selectedEmployee.relievingDate || (selectedEmployee as any).relieving_date, "yyyy-MM-dd")} onChange={(e) => setSelectedEmployee({ ...selectedEmployee, relievingDate: e.target.value || null })} /></div>
@@ -401,6 +406,7 @@ export default function EmployeeManagement() {
                   className="flex-1"
                   disabled={updateEmployeeMutation.isPending}
                   onClick={() => {
+                    const salaryChanged = Math.abs(Number(selectedEmployee.salary || 0) - Number(originalSalary || 0)) > 0.001;
                     updateEmployeeMutation.mutate({
                       id: selectedEmployee.id,
                       data: {
@@ -411,7 +417,7 @@ export default function EmployeeManagement() {
                         cnic_number: selectedEmployee.cnicNumber || (selectedEmployee as any).cnic_number,
                         address: selectedEmployee.address,
                         salary: selectedEmployee.salary,
-                        effectiveDate: salaryEffectiveDate,
+                        ...(salaryChanged || salaryEffectiveDateTouched ? { effectiveDate: salaryEffectiveDate } : {}),
                         previousBalance: selectedEmployee.previousBalance,
                         status: selectedEmployee.status,
                         joiningDate: selectedEmployee.joiningDate,

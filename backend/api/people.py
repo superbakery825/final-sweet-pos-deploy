@@ -2007,7 +2007,17 @@ def get_employees(db: Session = Depends(get_db)):
 
 @router.post("/employees", status_code=201)
 def create_employee(employee: EmployeeCreate, db: Session = Depends(get_db)):
-    db_employee = Employee(**employee.model_dump(exclude_unset=True))
+    emp_data = employee.model_dump(exclude_unset=True)
+    effective_date_val = emp_data.pop("effective_date", None)
+    joining_date_val = emp_data.get("joining_date")
+
+    if effective_date_val is not None and joining_date_val is not None and effective_date_val < joining_date_val:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Salary effective date ({effective_date_val.isoformat()}) cannot be earlier than joining date ({joining_date_val.isoformat()})."
+        )
+
+    db_employee = Employee(**emp_data)
     db.add(db_employee)
     try:
         db.commit()
@@ -2015,7 +2025,7 @@ def create_employee(employee: EmployeeCreate, db: Session = Depends(get_db)):
 
         # Seed initial salary history
         init_salary = float(db_employee.salary or 0)
-        eff_from = db_employee.joining_date or datetime.now().date()
+        eff_from = effective_date_val or db_employee.joining_date or datetime.now().date()
         sal_history = EmployeeSalaryHistory(
             employee_id=db_employee.id,
             salary=init_salary,
@@ -2036,63 +2046,161 @@ def update_employee(id: int, employee: EmployeeUpdate, db: Session = Depends(get
     db_employee = db.query(Employee).filter(Employee.id == id).first()
     if not db_employee:
         raise HTTPException(status_code=404, detail="Employee not found")
-        
+
     update_data = employee.model_dump(exclude_unset=True)
-
-    # Check if salary was modified
     effective_date_val = update_data.pop("effective_date", None)
+
+    old_joining_date = db_employee.joining_date
+    new_joining_date = update_data.get("joining_date", old_joining_date)
+
+    # Validate revised joining date against existing attendance records (never silently delete)
+    if "joining_date" in update_data and new_joining_date is not None:
+        conflicting_att = db.query(Attendance).filter(
+            Attendance.employee_id == id,
+            Attendance.date < new_joining_date
+        ).order_by(Attendance.date.asc()).first()
+        if conflicting_att:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"Cannot change joining date to {new_joining_date.isoformat()} because attendance "
+                    f"records exist starting from {conflicting_att.date.isoformat()}. "
+                    "Existing attendance records will not be deleted."
+                )
+            )
+
+    # Parse optional effective_date
+    eff_date = None
+    if effective_date_val:
+        if isinstance(effective_date_val, str):
+            try:
+                eff_date = datetime.strptime(effective_date_val[:10], "%Y-%m-%d").date()
+            except Exception:
+                eff_date = None
+        elif isinstance(effective_date_val, datetime):
+            eff_date = effective_date_val.date()
+        elif isinstance(effective_date_val, date):
+            eff_date = effective_date_val
+
+    effective_joining_date = new_joining_date or old_joining_date
     new_salary_val = update_data.get("salary")
-    
-    if new_salary_val is not None:
+    old_sal_float = float(db_employee.salary or 0)
+    salary_changed = new_salary_val is not None and abs(float(new_salary_val) - old_sal_float) > 0.001
+    joining_moved_back = (
+        "joining_date" in update_data
+        and new_joining_date is not None
+        and (old_joining_date is None or new_joining_date < old_joining_date)
+    )
+
+    existing_history = db.query(EmployeeSalaryHistory).filter(
+        EmployeeSalaryHistory.employee_id == id
+    ).order_by(EmployeeSalaryHistory.effective_from.asc()).all()
+
+    if salary_changed:
         new_sal_float = float(new_salary_val)
-        old_sal_float = float(db_employee.salary or 0)
-        if abs(new_sal_float - old_sal_float) > 0.001:
-            eff_date = None
-            if effective_date_val:
-                if isinstance(effective_date_val, str):
-                    try:
-                        eff_date = datetime.strptime(effective_date_val[:10], "%Y-%m-%d").date()
-                    except Exception:
-                        eff_date = None
-                elif isinstance(effective_date_val, date):
-                    eff_date = effective_date_val
-            if not eff_date:
-                eff_date = datetime.now().date()
+        eff_date = eff_date or datetime.now().date()
+        if effective_joining_date and eff_date < effective_joining_date:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Salary effective date ({eff_date.isoformat()}) cannot be earlier than joining date ({effective_joining_date.isoformat()})."
+            )
 
-            open_hist = db.query(EmployeeSalaryHistory).filter(
-                EmployeeSalaryHistory.employee_id == id,
-                EmployeeSalaryHistory.effective_to.is_(None)
-            ).order_by(EmployeeSalaryHistory.effective_from.desc()).first()
-
-            if open_hist:
-                if open_hist.effective_from < eff_date:
-                    open_hist.effective_to = eff_date - timedelta(days=1)
-                else:
-                    open_hist.effective_to = eff_date
-            else:
-                prior_from = db_employee.joining_date or (eff_date - timedelta(days=30))
-                if prior_from < eff_date:
-                    prior_record = EmployeeSalaryHistory(
-                        employee_id=id,
-                        salary=old_sal_float,
-                        effective_from=prior_from,
-                        effective_to=eff_date - timedelta(days=1),
-                        notes="Previous salary tier"
-                    )
-                    db.add(prior_record)
-
-            new_hist = EmployeeSalaryHistory(
+        if not existing_history:
+            prior_from = effective_joining_date or eff_date
+            if prior_from < eff_date:
+                db.add(EmployeeSalaryHistory(
+                    employee_id=id,
+                    salary=old_sal_float,
+                    effective_from=prior_from,
+                    effective_to=eff_date - timedelta(days=1),
+                    notes="Initial joining salary"
+                ))
+            db.add(EmployeeSalaryHistory(
                 employee_id=id,
                 salary=new_sal_float,
                 effective_from=eff_date,
                 effective_to=None,
                 notes=f"Updated to Rs. {new_sal_float:,.2f}"
+            ))
+        else:
+            # If joining date also moved backwards before the earliest tier, extend the initial tier
+            if joining_moved_back and new_joining_date < existing_history[0].effective_from and new_joining_date < eff_date:
+                existing_history[0].effective_from = new_joining_date
+
+            exact_match = next((h for h in existing_history if h.effective_from == eff_date), None)
+            if exact_match:
+                exact_match.salary = new_sal_float
+                exact_match.notes = f"Updated to Rs. {new_sal_float:,.2f}"
+            elif eff_date < existing_history[0].effective_from:
+                db.add(EmployeeSalaryHistory(
+                    employee_id=id,
+                    salary=new_sal_float,
+                    effective_from=eff_date,
+                    effective_to=existing_history[0].effective_from - timedelta(days=1),
+                    notes=f"Updated to Rs. {new_sal_float:,.2f}"
+                ))
+            else:
+                # Find the tier covering eff_date and split it while preserving all subsequent tiers
+                covering = None
+                for h in existing_history:
+                    if h.effective_from < eff_date and (h.effective_to is None or eff_date <= h.effective_to):
+                        covering = h
+                        break
+                if covering:
+                    old_effective_to = covering.effective_to
+                    covering.effective_to = eff_date - timedelta(days=1)
+                    db.add(EmployeeSalaryHistory(
+                        employee_id=id,
+                        salary=new_sal_float,
+                        effective_from=eff_date,
+                        effective_to=old_effective_to,
+                        notes=f"Updated to Rs. {new_sal_float:,.2f}"
+                    ))
+                else:
+                    last_hist = existing_history[-1]
+                    last_hist.effective_to = eff_date - timedelta(days=1)
+                    db.add(EmployeeSalaryHistory(
+                        employee_id=id,
+                        salary=new_sal_float,
+                        effective_from=eff_date,
+                        effective_to=None,
+                        notes=f"Updated to Rs. {new_sal_float:,.2f}"
+                    ))
+
+        # Keep employee.salary aligned with the latest (most recent effective_from) tier
+        db.flush()
+        latest_hist = db.query(EmployeeSalaryHistory).filter(
+            EmployeeSalaryHistory.employee_id == id
+        ).order_by(EmployeeSalaryHistory.effective_from.desc()).first()
+        if latest_hist:
+            update_data["salary"] = latest_hist.salary
+    elif joining_moved_back or (eff_date is not None and existing_history and eff_date < existing_history[0].effective_from):
+        if eff_date is not None and effective_joining_date and eff_date < effective_joining_date:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Salary effective date ({eff_date.isoformat()}) cannot be earlier than joining date ({effective_joining_date.isoformat()})."
             )
-            db.add(new_hist)
+        if existing_history:
+            earliest = existing_history[0]
+            target_start = None
+            if eff_date is not None and eff_date < earliest.effective_from:
+                target_start = eff_date
+            elif joining_moved_back and new_joining_date < earliest.effective_from:
+                target_start = new_joining_date
+            if target_start is not None:
+                earliest.effective_from = target_start
+        else:
+            db.add(EmployeeSalaryHistory(
+                employee_id=id,
+                salary=old_sal_float,
+                effective_from=eff_date or effective_joining_date or datetime.now().date(),
+                effective_to=None,
+                notes="Initial joining salary"
+            ))
 
     for key, value in update_data.items():
         setattr(db_employee, key, value)
-        
+
     try:
         db.commit()
         db.refresh(db_employee)
@@ -2269,16 +2377,30 @@ def create_employee_payment(
     payment_method = (data.get("paymentMethod") or data.get("payment_method") or "cash").lower().strip()
     bank_account_id = data.get("bankAccountId") or data.get("bank_account_id")
     notes = data.get("notes") or ""
-    current_month = datetime.now().strftime("%B %Y")
+    raw_payment_date = data.get("paymentDate") or data.get("payment_date")
+    payment_dt = None
+    if raw_payment_date:
+        if isinstance(raw_payment_date, datetime):
+            payment_dt = raw_payment_date
+        elif isinstance(raw_payment_date, str) and raw_payment_date.strip():
+            try:
+                payment_dt = datetime.strptime(raw_payment_date.strip()[:10], "%Y-%m-%d")
+            except Exception:
+                payment_dt = None
+    current_month = (payment_dt or datetime.now()).strftime("%B %Y")
 
-    salary_data = SalaryCreate(
+    salary_kwargs = dict(
         employee_id=employee_id,
         month=data.get("month") or current_month,
         amount=amount,
         payment_method=payment_method,
         bank_account_id=bank_account_id,
-        notes=notes
+        notes=notes,
     )
+    if payment_dt is not None:
+        salary_kwargs["payment_date"] = payment_dt
+
+    salary_data = SalaryCreate(**salary_kwargs)
     res = create_salary(salary_data, db)
     return serialize_salary(res) if isinstance(res, Salary) else res
 
@@ -2294,8 +2416,16 @@ def get_attendance(db: Session = Depends(get_db)):
 def create_attendance(attendance: Union[AttendanceCreate, List[AttendanceCreate]], db: Session = Depends(get_db)):
     items = attendance if isinstance(attendance, list) else [attendance]
     results = []
+    emp_cache: Dict[int, Employee] = {}
 
     for item in items:
+        emp = emp_cache.get(item.employee_id)
+        if emp is None:
+            emp = db.query(Employee).filter(Employee.id == item.employee_id).first()
+            if not emp:
+                raise HTTPException(status_code=404, detail=f"Employee {item.employee_id} not found")
+            emp_cache[item.employee_id] = emp
+
         # Resolve date
         d_val = item.date
         if isinstance(d_val, str):
@@ -2310,6 +2440,12 @@ def create_attendance(attendance: Union[AttendanceCreate, List[AttendanceCreate]
 
         if d_val > date.today():
             raise HTTPException(status_code=400, detail="Cannot mark attendance for future dates")
+
+        if emp.joining_date and d_val < emp.joining_date:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Cannot mark attendance before employee joining date ({emp.joining_date.isoformat()})"
+            )
 
         existing = db.query(Attendance).filter(
             Attendance.employee_id == item.employee_id,

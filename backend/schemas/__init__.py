@@ -908,7 +908,16 @@ class EmployeeBase(BaseModel):
         return v
 
 class EmployeeCreate(EmployeeBase):
-    pass
+    effective_date: Optional[date] = Field(None, validation_alias=AliasChoices("effective_date", "effectiveDate"))
+
+    @field_validator("effective_date", mode="before")
+    @classmethod
+    def clean_create_effective_date(cls, v):
+        if v is None or (isinstance(v, str) and not v.strip()):
+            return None
+        if isinstance(v, str) and len(v.strip()) >= 10:
+            return v.strip()[:10]
+        return v
 
 class EmployeeUpdate(BaseModel):
     name: Optional[str] = None
