@@ -46,6 +46,7 @@ ROUTE_PERMISSION_MAP: Dict[str, str] = {
     "GET:/api/items": "inventory",
     "POST:/api/items": "inventory",
     "PUT:/api/items": "inventory",
+    "DELETE:/api/items": "__ADMIN_ONLY__",
     "GET:/api/categories": "inventory",
     "POST:/api/categories": "inventory",
     "PUT:/api/categories": "inventory",

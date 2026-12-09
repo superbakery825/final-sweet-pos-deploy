@@ -308,25 +308,65 @@ def update_item(item_id: int, item_data: ItemUpdateWithPrices, db: Session = Dep
 
 @router.delete("/items/{item_id}", dependencies=[Depends(require_admin)])
 def delete_item(item_id: int, request: Request = None, db: Session = Depends(get_db)):
+    from backend.services.financial_service import d2, record_inventory_movement
+
     acting_user = get_current_user(request, db) if request else None
-    db_item = db.query(models.Item).filter(models.Item.id == item_id).first()
+    db_item = (
+        db.query(models.Item)
+        .filter(models.Item.id == item_id)
+        .with_for_update()
+        .first()
+    )
     if not db_item:
         raise HTTPException(status_code=404, detail="Item not found")
-    
-    prev_state = serialize_item(db_item)
-    db_item.is_active = False
+    if not db_item.is_active:
+        raise HTTPException(status_code=409, detail="Item has already been deleted")
 
-    record_audit_log(
-        db=db,
-        operation_type="DEACTIVATE",
-        record_type="item",
-        record_id=item_id,
-        acting_user=acting_user,
-        previous_state=prev_state,
-        financial_impact=float(db_item.cost_price or 0) * float(db_item.stock or 0),
-        outcome="SUCCESS",
-        reason="Admin deactivated inventory item; sales and purchase records preserved",
-        client_ip=request.client.host if request and request.client else None
-    )
-    db.commit()
-    return {"ok": True, "message": "Item soft-deleted"}
+    prev_state = serialize_item(db_item)
+    removed_stock = d2(db_item.stock)
+    cost_price = d2(db_item.cost_price)
+    financial_impact = cost_price * removed_stock
+
+    try:
+        db_item.is_active = False
+
+        if removed_stock != Decimal("0.00"):
+            record_inventory_movement(
+                db=db,
+                item=db_item,
+                quantity_delta=-removed_stock,
+                movement_type="ITEM_DELETED",
+                reference_type="item",
+                reference_id=db_item.id,
+                user_id=acting_user.id if acting_user else None,
+                notes=f"Stock cleared on item deletion (removed {removed_stock})",
+            )
+        else:
+            db_item.stock = Decimal("0.00")
+
+        record_audit_log(
+            db=db,
+            operation_type="DELETE",
+            record_type="item",
+            record_id=item_id,
+            acting_user=acting_user,
+            previous_state={**prev_state, "removed_stock": float(removed_stock)},
+            financial_impact=financial_impact,
+            outcome="SUCCESS",
+            reason=f"Admin deleted inventory item '{db_item.name}' (removed stock: {removed_stock}); historical records preserved",
+            client_ip=request.client.host if request and request.client else None,
+        )
+        db.commit()
+    except HTTPException:
+        db.rollback()
+        raise
+    except Exception:
+        db.rollback()
+        raise HTTPException(status_code=500, detail="Failed to delete item due to a database error")
+
+    return {
+        "ok": True,
+        "message": "Item deleted successfully",
+        "id": item_id,
+        "removed_stock": float(removed_stock),
+    }

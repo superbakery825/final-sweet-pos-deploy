@@ -6,9 +6,19 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { api } from "@shared/routes";
 import { queryClient } from "@/lib/queryClient";
-import { Plus, Minus, Package, Pencil, Scan, Save, Search, X } from "lucide-react";
+import { Plus, Minus, Package, Pencil, Scan, Save, Search, Trash2, X } from "lucide-react";
 import { type Item, type PriceGroup, type Category, type Manufacturer } from "@shared/schema";
 import { UrduInput } from "@/components/urdu-input";
 import { transliterateText } from "@/lib/urdu-transliteration";
@@ -138,6 +148,7 @@ export default function ItemsPage() {
   const { toast } = useToast();
   const [showDialog, setShowDialog] = useState(false);
   const [editingId, setEditingId] = useState<number | null>(null);
+  const [deletingItem, setDeletingItem] = useState<any | null>(null);
   const [errors, setErrors] = useState<{ name?: string; barcode?: string }>({});
   const [stockChanges, setStockChanges] = useState<Record<number, number>>({});
   const [itemSearch, setItemSearch] = useState("");
@@ -257,6 +268,50 @@ export default function ItemsPage() {
     mutationFn: ({ id, stock }: { id: number, stock: number }) => fetch(api.items.update.path.replace(":id", id.toString()), { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ stock }) }).then(async (r) => { if (!r.ok) return []; return r.json(); }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: [api.items.list.path] });
+    },
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: async (id: number) => {
+      const r = await fetch(`/api/items/${id}`, { method: "DELETE" });
+      let json: any = {};
+      try {
+        json = await r.json();
+      } catch {
+        // ignore non-JSON body
+      }
+      if (!r.ok) {
+        const msg =
+          typeof json.detail === "string"
+            ? json.detail
+            : json.message || "Failed to delete item";
+        throw new Error(msg);
+      }
+      return json;
+    },
+    onSuccess: (_data, deletedId) => {
+      queryClient.invalidateQueries({ queryKey: [api.items.list.path] });
+      queryClient.invalidateQueries({ queryKey: ["/api/notifications/low-stock"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/notifications/expiring"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/order-sheet"] });
+      setStockChanges(prev => {
+        if (!(deletedId in prev)) return prev;
+        const copy = { ...prev };
+        delete copy[deletedId];
+        return copy;
+      });
+      toast({
+        title: "Item deleted successfully",
+        description: deletingItem ? `"${deletingItem.name}" has been removed from active inventory.` : undefined,
+      });
+      setDeletingItem(null);
+    },
+    onError: (e: Error) => {
+      toast({
+        title: "Could not delete item",
+        description: e.message,
+        variant: "destructive",
+      });
     },
   });
 
@@ -709,6 +764,16 @@ export default function ItemsPage() {
                             </Button>
                           )}
                           <Button size="icon" variant="ghost" onClick={() => handleEdit(item)} data-testid={`button-edit-item-${item.id}`}><Pencil className="h-4 w-4" /></Button>
+                          <Button
+                            size="icon"
+                            variant="ghost"
+                            className="text-destructive hover:text-destructive hover:bg-destructive/10"
+                            onClick={() => setDeletingItem(item)}
+                            title="Delete item"
+                            data-testid={`button-delete-item-${item.id}`}
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </Button>
                         </div>
                       </td>
                     </tr>
@@ -878,6 +943,61 @@ export default function ItemsPage() {
           </div>
         </DialogContent>
       </Dialog>
+
+      <AlertDialog
+        open={Boolean(deletingItem)}
+        onOpenChange={(open) => {
+          if (!open && !deleteMutation.isPending) {
+            setDeletingItem(null);
+          }
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete Item</AlertDialogTitle>
+            <AlertDialogDescription asChild>
+              <div className="space-y-2 text-sm text-muted-foreground">
+                <p>
+                  Are you sure you want to delete this item? It will be removed from active inventory, sales, and purchases, while all historical records will be preserved.
+                </p>
+                {deletingItem && (
+                  <div className="rounded-md border bg-muted/40 p-3 text-foreground space-y-1">
+                    <div>
+                      <span className="font-medium">Item Name: </span>
+                      <span className="font-semibold">{deletingItem.name}</span>
+                    </div>
+                    <div>
+                      <span className="font-medium">Current Stock: </span>
+                      <span className="font-mono font-semibold">
+                        {Number(deletingItem.stock ?? 0)}{" "}
+                        {((deletingItem.secondaryUnit ?? deletingItem.secondary_unit) &&
+                          (deletingItem.secondaryUnit ?? deletingItem.secondary_unit).trim()) ||
+                          "Piece"}
+                      </span>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={deleteMutation.isPending}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={deleteMutation.isPending}
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              onClick={(e) => {
+                e.preventDefault();
+                if (deletingItem && !deleteMutation.isPending) {
+                  deleteMutation.mutate(deletingItem.id);
+                }
+              }}
+              data-testid="button-confirm-delete-item"
+            >
+              {deleteMutation.isPending ? "Deleting..." : "Confirm Delete"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

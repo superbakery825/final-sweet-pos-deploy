@@ -310,7 +310,7 @@ def get_order_sheet(
     end_date: Optional[str] = Query(None, alias="endDate"),
     db: Session = Depends(get_db)
 ):
-    items = db.query(models.Item).all()
+    items = db.query(models.Item).filter(models.Item.is_active == True).all()
     
     # Calculate sold quantities in date range from sale_items
     sales_query = db.query(
