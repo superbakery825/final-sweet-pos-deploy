@@ -1,7 +1,7 @@
 from backend.api.auth import require_admin, require_current_user
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import or_, func, asc, desc
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session, joinedload, selectinload
 from sqlalchemy.exc import IntegrityError
 from typing import List, Dict, Any, Optional, Union
 from decimal import Decimal, ROUND_HALF_UP
@@ -2158,10 +2158,75 @@ def delete_phone_book_entry(id: int, db: Session = Depends(get_db)):
 
 # --- Employees ---
 
+def _get_effective_monthly_salary_on_date(
+    target_date: date,
+    salary_history: List[EmployeeSalaryHistory],
+    fallback_salary: Decimal,
+) -> Decimal:
+    """Returns the active monthly salary effective on target_date (excludes future-effective revisions)."""
+    active_sal = None
+    for h in salary_history:
+        eff_from = h.effective_from
+        eff_to = h.effective_to
+        if eff_from and eff_from <= target_date and (eff_to is None or eff_to >= target_date):
+            active_sal = round2(h.salary or 0)
+    if active_sal is not None:
+        return active_sal
+    return round2(fallback_salary or 0)
+
+
 @router.get("/employees")
 def get_employees(db: Session = Depends(get_db)):
-    employees = db.query(Employee).all()
-    return [serialize_employee(e) for e in employees]
+    from collections import defaultdict
+    employees = db.query(Employee).options(selectinload(Employee.salary_history)).all()
+    if not employees:
+        return []
+
+    # 3 bounded batch queries (eliminates N+1) using exact payroll-summary formula
+    hist_by_emp: Dict[int, List[EmployeeSalaryHistory]] = defaultdict(list)
+    for h in db.query(EmployeeSalaryHistory).order_by(EmployeeSalaryHistory.effective_from.asc()).all():
+        hist_by_emp[h.employee_id].append(h)
+
+    att_by_emp: Dict[int, List[Attendance]] = defaultdict(list)
+    for a in db.query(Attendance).filter(Attendance.status.in_(["present", "half_day"])).all():
+        att_by_emp[a.employee_id].append(a)
+
+    paid_by_emp: Dict[int, Decimal] = {
+        emp_id: round2(total_paid or 0)
+        for emp_id, total_paid in db.query(
+            Salary.employee_id,
+            func.coalesce(func.sum(Salary.amount), 0),
+        ).group_by(Salary.employee_id).all()
+    }
+
+    today_d = datetime.now().date()
+    result = []
+    for e in employees:
+        data = serialize_employee(e)
+        s_hist = hist_by_emp.get(e.id, [])
+        fallback_sal = round2(e.salary or 0)
+
+        # Exact same day-by-day earned salary logic as get_payroll_summary
+        earned_raw = Decimal("0.00")
+        for a in att_by_emp.get(e.id, []):
+            a_d = a.date.date() if isinstance(a.date, datetime) else a.date
+            day_rate = get_daily_rate_for_date(a_d, s_hist, fallback_sal)
+            if a.status == "half_day":
+                earned_raw += day_rate / Decimal("2")
+            else:
+                earned_raw += day_rate
+        earned_salary = round2(earned_raw)
+        total_paid = paid_by_emp.get(e.id, Decimal("0.00"))
+        total_payable = round2(round2(e.previous_balance or 0) + earned_salary - total_paid)
+        effective_monthly = _get_effective_monthly_salary_on_date(today_d, s_hist, fallback_sal)
+
+        data["totalPayable"] = float(total_payable)
+        data["total_payable"] = float(total_payable)
+        data["effectiveMonthlySalary"] = float(effective_monthly)
+        data["effective_monthly_salary"] = float(effective_monthly)
+        result.append(data)
+
+    return result
 
 @router.post("/employees", status_code=201)
 def create_employee(employee: EmployeeCreate, db: Session = Depends(get_db)):

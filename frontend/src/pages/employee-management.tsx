@@ -119,6 +119,7 @@ export default function EmployeeManagement() {
       return res.json();
     },
     onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/employees"] });
       queryClient.invalidateQueries({ queryKey: ["/api/salaries"] });
       queryClient.invalidateQueries({ queryKey: ["/api/bank-accounts"] });
       queryClient.invalidateQueries({ queryKey: ["/api/finance/overview"] });
@@ -137,6 +138,7 @@ export default function EmployeeManagement() {
       return res.json();
     },
     onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/employees"] });
       queryClient.invalidateQueries({ queryKey: ["/api/salaries"] });
       queryClient.invalidateQueries({ queryKey: ["/api/bank-accounts"] });
       queryClient.invalidateQueries({ queryKey: ["/api/finance/overview"] });
@@ -154,6 +156,7 @@ export default function EmployeeManagement() {
       return res.json();
     },
     onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/employees"] });
       queryClient.invalidateQueries({ queryKey: ["/api/attendance"] });
       queryClient.invalidateQueries({ queryKey: ["/api/employees/payroll-summary"] });
       setDraft({});
@@ -601,7 +604,47 @@ export default function EmployeeManagement() {
           </Card>
         </TabsContent>
 
-        <TabsContent value="employees">
+        <TabsContent value="employees" className="space-y-4">
+          {(() => {
+            const allActive = (employees ?? []).filter((e: any) => e.status === "active");
+            const totalActiveSalaries = allActive.reduce(
+              (sum: number, e: any) => sum + Number(e.effectiveMonthlySalary ?? e.effective_monthly_salary ?? e.salary ?? 0),
+              0
+            );
+            const totalActivePayable = allActive.reduce(
+              (sum: number, e: any) => sum + Number(e.totalPayable ?? e.total_payable ?? 0),
+              0
+            );
+            return (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <Card className="bg-primary/5 border-primary/20" data-testid="card-total-active-salaries">
+                  <CardHeader className="py-3 pb-1">
+                    <CardTitle className="text-xs font-medium text-muted-foreground">
+                      Total Salaries (Active Employees)
+                    </CardTitle>
+                  </CardHeader>
+                  <CardContent className="pb-3">
+                    <div className="text-xl font-bold font-mono">
+                      Rs. {totalActiveSalaries.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    </div>
+                  </CardContent>
+                </Card>
+                <Card data-testid="card-total-active-payable">
+                  <CardHeader className="py-3 pb-1">
+                    <CardTitle className="text-xs font-medium text-muted-foreground">
+                      Total Payable (Active Employees)
+                    </CardTitle>
+                  </CardHeader>
+                  <CardContent className="pb-3">
+                    <div className={`text-xl font-bold font-mono ${totalActivePayable < 0 ? "text-amber-600" : "text-primary"}`}>
+                      Rs. {totalActivePayable.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    </div>
+                  </CardContent>
+                </Card>
+              </div>
+            );
+          })()}
+
           <Card>
             <CardHeader>
               <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
@@ -643,6 +686,7 @@ export default function EmployeeManagement() {
                     <TableHead>Phone</TableHead>
                     <TableHead>Address</TableHead>
                     <TableHead>Monthly Salary</TableHead>
+                    <TableHead className="text-right">Total Payable</TableHead>
                     <TableHead>Status</TableHead>
                     <TableHead className="text-right">Action</TableHead>
                   </TableRow>
@@ -657,6 +701,16 @@ export default function EmployeeManagement() {
                       <TableCell className="font-mono text-xs">{emp.phone ?? "—"}</TableCell>
                       <TableCell className="max-w-48 truncate">{emp.address ?? "—"}</TableCell>
                       <TableCell className="font-mono">{Number(emp.salary).toLocaleString()}</TableCell>
+                      <TableCell
+                        className={`text-right font-mono font-semibold ${
+                          Number((emp as any).totalPayable ?? (emp as any).total_payable ?? 0) < 0
+                            ? "text-amber-600"
+                            : "text-foreground"
+                        }`}
+                        data-testid={`cell-total-payable-${emp.id}`}
+                      >
+                        Rs. {Number((emp as any).totalPayable ?? (emp as any).total_payable ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                      </TableCell>
                       <TableCell>
                         <span className={`px-2 py-1 rounded-full text-xs ${emp.status === "active" ? "bg-green-100 text-green-800" : "bg-red-100 text-red-800"}`}>{emp.status}</span>
                       </TableCell>
@@ -679,7 +733,7 @@ export default function EmployeeManagement() {
                   ))}
                   {searchedEmployees?.length === 0 && (
                     <TableRow>
-                      <TableCell colSpan={9} className="py-8 text-center text-muted-foreground">
+                      <TableCell colSpan={10} className="py-8 text-center text-muted-foreground">
                         {employeeSearchTerm ? `No employees found matching "${employeeSearchTerm}"` : "No employees found"}
                       </TableCell>
                     </TableRow>
