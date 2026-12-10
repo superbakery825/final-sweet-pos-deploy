@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, Fragment } from "react";
+import { useState, useEffect, useMemo, useRef, Fragment } from "react";
 import { useQuery, keepPreviousData } from "@tanstack/react-query";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -9,7 +9,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { api } from "@shared/routes";
 import { format } from "date-fns";
-import { History, DollarSign, Clock, Search, Printer, ShoppingCart, Truck, Pencil, Plus, Minus, Trash2, FileDown, RefreshCw, Tag, ChevronDown, ChevronRight, ChevronLeft, RotateCcw } from "lucide-react";
+import { History, DollarSign, Clock, Search, Printer, ShoppingCart, Truck, Pencil, Plus, Minus, Trash2, FileDown, RefreshCw, Tag, ChevronDown, ChevronRight, ChevronLeft, RotateCcw, Loader2 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { type Customer, type Vendor } from "@shared/schema";
 import { apiRequest, queryClient } from "@/lib/queryClient";
@@ -35,10 +35,22 @@ export default function PurchaseHistoryPage() {
   const [editRefundMethod, setEditRefundMethod] = useState<string>("credit");
   const [expandedPurchaseIds, setExpandedPurchaseIds] = useState<Record<string, boolean>>({});
   const [purchaseDetailsCache, setPurchaseDetailsCache] = useState<Record<string, any>>({});
+  const [loadingReceiptAction, setLoadingReceiptAction] = useState<string | null>(null);
+  const inFlightPurchaseRequestsRef = useRef<Record<string, Promise<any>>>({});
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(50);
   const [debouncedSearchQuery, setDebouncedSearchQuery] = useState("");
   const { toast } = useToast();
+
+  const invalidatePurchaseDetailCache = (key: string) => {
+    delete inFlightPurchaseRequestsRef.current[key];
+    setPurchaseDetailsCache(prev => {
+      if (!(key in prev)) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+  };
 
   useEffect(() => {
     const t = setTimeout(() => setDebouncedSearchQuery(searchQuery.trim()), 300);
@@ -49,22 +61,42 @@ export default function PurchaseHistoryPage() {
     setPage(1);
   }, [startDate, endDate, debouncedSearchQuery, pageSize]);
 
-  const fetchPurchaseDetail = async (purchase: any) => {
+  const fetchPurchaseDetail = async (purchase: any, options?: { throwOnError?: boolean }) => {
     const key = `${purchase._entryType || "purchase"}-${purchase.id}`;
     if (purchaseDetailsCache[key]) return purchaseDetailsCache[key];
     if (Array.isArray(purchase.items) && purchase.items.length > 0) return purchase;
-    const url = purchase._entryType === "purchase_return" ? `/api/purchase-returns/${purchase.id}` : `/api/purchases/${purchase.id}`;
-    try {
-      const r = await fetch(url);
-      if (r.ok) {
-        const full = await r.json();
-        setPurchaseDetailsCache(prev => ({ ...prev, [key]: full }));
-        return full;
+
+    const existingRequest = inFlightPurchaseRequestsRef.current[key];
+    if (existingRequest) {
+      try {
+        return await existingRequest;
+      } catch (err) {
+        if (options?.throwOnError) throw err;
+        return purchase;
       }
-    } catch {
-      // fallback to summary
     }
-    return purchase;
+
+    const url = purchase._entryType === "purchase_return" ? `/api/purchase-returns/${purchase.id}` : `/api/purchases/${purchase.id}`;
+    const requestPromise = (async () => {
+      const r = await fetch(url, { credentials: "include" });
+      if (!r.ok) {
+        const errBody = await r.json().catch(() => ({}));
+        throw new Error(errBody.detail || errBody.message || `Failed to load receipt details (${r.status})`);
+      }
+      const full = await r.json();
+      setPurchaseDetailsCache(prev => ({ ...prev, [key]: full }));
+      return full;
+    })();
+
+    inFlightPurchaseRequestsRef.current[key] = requestPromise;
+    try {
+      return await requestPromise;
+    } catch (err) {
+      if (options?.throwOnError) throw err;
+      return purchase;
+    } finally {
+      delete inFlightPurchaseRequestsRef.current[key];
+    }
   };
 
   const toggleExpandPurchase = (id: string, purchase?: any) => {
@@ -173,7 +205,10 @@ export default function PurchaseHistoryPage() {
       }
       return res.json();
     },
-    onSuccess: () => {
+    onSuccess: (_data, purchase) => {
+      if (purchase) {
+        invalidatePurchaseDetailCache(`${purchase._entryType || "purchase"}-${purchase.id}`);
+      }
       queryClient.invalidateQueries({ queryKey: ["/api/purchases/paginated"] });
       queryClient.invalidateQueries({ queryKey: [api.purchases.list.path] });
       queryClient.invalidateQueries({ queryKey: [api.vendors.list.path] });
@@ -198,7 +233,11 @@ export default function PurchaseHistoryPage() {
     mutationFn: async (data: { id: number; data: any }) => {
       return apiRequest("PATCH", `/api/purchases/${data.id}`, data.data);
     },
-    onSuccess: () => {
+    onSuccess: (_data, variables) => {
+      if (variables?.id != null) {
+        invalidatePurchaseDetailCache(`purchase-${variables.id}`);
+      }
+      queryClient.invalidateQueries({ queryKey: ["/api/purchases/paginated"] });
       queryClient.invalidateQueries({ queryKey: [api.purchases.list.path] });
       queryClient.invalidateQueries({ queryKey: [api.vendors.list.path] });
       queryClient.invalidateQueries({ queryKey: [api.customers.list.path] });
@@ -219,7 +258,11 @@ export default function PurchaseHistoryPage() {
     mutationFn: async (data: { id: number; data: any }) => {
       return apiRequest("PUT", `/api/purchase-returns/${data.id}`, data.data);
     },
-    onSuccess: () => {
+    onSuccess: (_data, variables) => {
+      if (variables?.id != null) {
+        invalidatePurchaseDetailCache(`purchase_return-${variables.id}`);
+      }
+      queryClient.invalidateQueries({ queryKey: ["/api/purchases/paginated"] });
       queryClient.invalidateQueries({ queryKey: [api.purchases.list.path] });
       queryClient.invalidateQueries({ queryKey: [api.vendors.list.path] });
       queryClient.invalidateQueries({ queryKey: [api.customers.list.path] });
@@ -423,6 +466,46 @@ export default function PurchaseHistoryPage() {
     };
   };
 
+  const handlePrintPurchase = async (purchase: any) => {
+    const key = `${purchase._entryType || "purchase"}-${purchase.id}`;
+    const actionKey = `print-${key}`;
+    if (loadingReceiptAction === actionKey) return;
+    setLoadingReceiptAction(actionKey);
+    try {
+      const fullPurchase = await fetchPurchaseDetail(purchase, { throwOnError: true });
+      const mergedPurchase = { ...purchase, ...fullPurchase, items: fullPurchase.items || purchase.items || [] };
+      setPreviewReceipt(buildPurchaseReceipt(mergedPurchase));
+    } catch (err: any) {
+      toast({
+        title: "Failed to load receipt details",
+        description: err?.message || "Unable to fetch products for this receipt. Please try again.",
+        variant: "destructive",
+      });
+    } finally {
+      setLoadingReceiptAction(prev => (prev === actionKey ? null : prev));
+    }
+  };
+
+  const handleDownloadPurchasePDF = async (purchase: any) => {
+    const key = `${purchase._entryType || "purchase"}-${purchase.id}`;
+    const actionKey = `pdf-${key}`;
+    if (loadingReceiptAction === actionKey) return;
+    setLoadingReceiptAction(actionKey);
+    try {
+      const fullPurchase = await fetchPurchaseDetail(purchase, { throwOnError: true });
+      const mergedPurchase = { ...purchase, ...fullPurchase, items: fullPurchase.items || purchase.items || [] };
+      downloadReceiptPDF(buildPurchaseReceipt(mergedPurchase));
+    } catch (err: any) {
+      toast({
+        title: "Failed to load receipt details",
+        description: err?.message || "Unable to fetch products for this receipt. Please try again.",
+        variant: "destructive",
+      });
+    } finally {
+      setLoadingReceiptAction(prev => (prev === actionKey ? null : prev));
+    }
+  };
+
   return (
     <div className="p-6 space-y-6">
       <div className="flex items-center gap-3">
@@ -606,20 +689,32 @@ export default function PurchaseHistoryPage() {
                               <Button
                                 size="sm"
                                 variant="outline"
-                                onClick={() => setPreviewReceipt(buildPurchaseReceipt(purchase))}
+                                onClick={() => handlePrintPurchase(purchase)}
+                                disabled={loadingReceiptAction === `print-${purchase._entryType || "purchase"}-${purchase.id}` || loadingReceiptAction === `pdf-${purchase._entryType || "purchase"}-${purchase.id}`}
                                 data-testid={`button-view-purchase-${purchase.id}`}
                                 className={isReturn ? "border-red-200 text-red-600 hover:text-red-700 hover:bg-red-50" : ""}
                               >
-                                <Printer className="h-3.5 w-3.5 mr-1" /> View / Print
+                                {loadingReceiptAction === `print-${purchase._entryType || "purchase"}-${purchase.id}` ? (
+                                  <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />
+                                ) : (
+                                  <Printer className="h-3.5 w-3.5 mr-1" />
+                                )}
+                                View / Print
                               </Button>
                               <Button
                                 size="sm"
                                 variant="outline"
-                                onClick={() => downloadReceiptPDF(buildPurchaseReceipt(purchase))}
+                                onClick={() => handleDownloadPurchasePDF(purchase)}
+                                disabled={loadingReceiptAction === `print-${purchase._entryType || "purchase"}-${purchase.id}` || loadingReceiptAction === `pdf-${purchase._entryType || "purchase"}-${purchase.id}`}
                                 data-testid={`button-pdf-purchase-${purchase.id}`}
                                 title="Download PDF"
                               >
-                                <FileDown className="h-3.5 w-3.5 mr-1" /> PDF
+                                {loadingReceiptAction === `pdf-${purchase._entryType || "purchase"}-${purchase.id}` ? (
+                                  <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />
+                                ) : (
+                                  <FileDown className="h-3.5 w-3.5 mr-1" />
+                                )}
+                                PDF
                               </Button>
                               <Button
                                 size="sm"

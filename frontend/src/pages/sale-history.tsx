@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
 import { useQuery, useMutation, keepPreviousData } from "@tanstack/react-query";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -9,7 +9,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { api } from "@shared/routes";
 import { format } from "date-fns";
-import { History, DollarSign, Clock, Edit2, Search, Plus, Minus, Trash2, ShoppingCart, Printer, FileDown, RefreshCw, Tag, Users, AlertCircle, ChevronDown, ChevronRight, ChevronLeft, Package, CreditCard, Banknote, RotateCcw } from "lucide-react";
+import { History, DollarSign, Clock, Edit2, Search, Plus, Minus, Trash2, ShoppingCart, Printer, FileDown, RefreshCw, Tag, Users, AlertCircle, ChevronDown, ChevronRight, ChevronLeft, Package, CreditCard, Banknote, RotateCcw, Loader2 } from "lucide-react";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { type Item, type Customer, type BankAccount } from "@shared/schema";
@@ -50,26 +50,58 @@ export default function SaleHistoryPage() {
   const [previewReceipt, setPreviewReceipt] = useState<ReceiptData | null>(null);
   const [expandedSaleIds, setExpandedSaleIds] = useState<Record<string, boolean>>({});
   const [saleDetailsCache, setSaleDetailsCache] = useState<Record<string, any>>({});
+  const [loadingReceiptAction, setLoadingReceiptAction] = useState<string | null>(null);
+  const inFlightSaleRequestsRef = useRef<Record<string, Promise<any>>>({});
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(50);
   const { toast } = useToast();
 
-  const fetchSaleDetail = async (sale: any) => {
+  const invalidateSaleDetailCache = (key: string) => {
+    delete inFlightSaleRequestsRef.current[key];
+    setSaleDetailsCache(prev => {
+      if (!(key in prev)) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+  };
+
+  const fetchSaleDetail = async (sale: any, options?: { throwOnError?: boolean }) => {
     const key = `${sale._entryType || "sale"}-${sale.id}`;
     if (saleDetailsCache[key]) return saleDetailsCache[key];
     if (Array.isArray(sale.items) && sale.items.length > 0) return sale;
-    const url = sale._entryType === "sale_return" ? `/api/sale-returns/${sale.id}` : `/api/sales/${sale.id}`;
-    try {
-      const r = await fetch(url);
-      if (r.ok) {
-        const full = await r.json();
-        setSaleDetailsCache(prev => ({ ...prev, [key]: full }));
-        return full;
+
+    const existingRequest = inFlightSaleRequestsRef.current[key];
+    if (existingRequest) {
+      try {
+        return await existingRequest;
+      } catch (err) {
+        if (options?.throwOnError) throw err;
+        return sale;
       }
-    } catch {
-      // fallback to summary
     }
-    return sale;
+
+    const url = sale._entryType === "sale_return" ? `/api/sale-returns/${sale.id}` : `/api/sales/${sale.id}`;
+    const requestPromise = (async () => {
+      const r = await fetch(url, { credentials: "include" });
+      if (!r.ok) {
+        const errBody = await r.json().catch(() => ({}));
+        throw new Error(errBody.detail || errBody.message || `Failed to load receipt details (${r.status})`);
+      }
+      const full = await r.json();
+      setSaleDetailsCache(prev => ({ ...prev, [key]: full }));
+      return full;
+    })();
+
+    inFlightSaleRequestsRef.current[key] = requestPromise;
+    try {
+      return await requestPromise;
+    } catch (err) {
+      if (options?.throwOnError) throw err;
+      return sale;
+    } finally {
+      delete inFlightSaleRequestsRef.current[key];
+    }
   };
 
   const toggleExpandSale = (key: string, sale?: any) => {
@@ -198,7 +230,10 @@ export default function SaleHistoryPage() {
       }
       return res.json();
     },
-    onSuccess: () => {
+    onSuccess: (_data, sale) => {
+      if (sale) {
+        invalidateSaleDetailCache(`${sale._entryType || "sale"}-${sale.id}`);
+      }
       queryClient.invalidateQueries({ queryKey: ["/api/sales/paginated"] });
       queryClient.invalidateQueries({ queryKey: [api.sales.list.path] });
       queryClient.invalidateQueries({ queryKey: [api.customers.list.path] });
@@ -222,7 +257,11 @@ export default function SaleHistoryPage() {
     mutationFn: async (data: any) => {
       return apiRequest("PUT", `/api/sales/${data.id}`, data);
     },
-    onSuccess: () => {
+    onSuccess: (_data, variables) => {
+      if (variables?.id != null) {
+        invalidateSaleDetailCache(`sale-${variables.id}`);
+      }
+      queryClient.invalidateQueries({ queryKey: ["/api/sales/paginated"] });
       queryClient.invalidateQueries({ queryKey: [api.sales.list.path] });
       queryClient.invalidateQueries({ queryKey: [api.customers.list.path] });
       queryClient.invalidateQueries({ queryKey: [api.items.list.path] });
@@ -241,7 +280,11 @@ export default function SaleHistoryPage() {
     mutationFn: async (data: any) => {
       return apiRequest("PUT", `/api/sale-returns/${data.id}`, data);
     },
-    onSuccess: () => {
+    onSuccess: (_data, variables) => {
+      if (variables?.id != null) {
+        invalidateSaleDetailCache(`sale_return-${variables.id}`);
+      }
+      queryClient.invalidateQueries({ queryKey: ["/api/sales/paginated"] });
       queryClient.invalidateQueries({ queryKey: [api.sales.list.path] });
       queryClient.invalidateQueries({ queryKey: [api.customers.list.path] });
       queryClient.invalidateQueries({ queryKey: [api.items.list.path] });
@@ -419,12 +462,44 @@ export default function SaleHistoryPage() {
     return receiptData;
   };
 
-  const handlePrint = (sale: any) => {
-    setPreviewReceipt(buildReceipt(sale));
+  const handlePrint = async (sale: any) => {
+    const key = `${sale._entryType || "sale"}-${sale.id}`;
+    const actionKey = `print-${key}`;
+    if (loadingReceiptAction === actionKey) return;
+    setLoadingReceiptAction(actionKey);
+    try {
+      const fullSale = await fetchSaleDetail(sale, { throwOnError: true });
+      const mergedSale = { ...sale, ...fullSale, items: fullSale.items || sale.items || [] };
+      setPreviewReceipt(buildReceipt(mergedSale));
+    } catch (err: any) {
+      toast({
+        title: "Failed to load receipt details",
+        description: err?.message || "Unable to fetch products for this receipt. Please try again.",
+        variant: "destructive",
+      });
+    } finally {
+      setLoadingReceiptAction(prev => (prev === actionKey ? null : prev));
+    }
   };
 
-  const handleDownloadPDF = (sale: any) => {
-    downloadReceiptPDF(buildReceipt(sale));
+  const handleDownloadPDF = async (sale: any) => {
+    const key = `${sale._entryType || "sale"}-${sale.id}`;
+    const actionKey = `pdf-${key}`;
+    if (loadingReceiptAction === actionKey) return;
+    setLoadingReceiptAction(actionKey);
+    try {
+      const fullSale = await fetchSaleDetail(sale, { throwOnError: true });
+      const mergedSale = { ...sale, ...fullSale, items: fullSale.items || sale.items || [] };
+      downloadReceiptPDF(buildReceipt(mergedSale));
+    } catch (err: any) {
+      toast({
+        title: "Failed to load receipt details",
+        description: err?.message || "Unable to fetch products for this receipt. Please try again.",
+        variant: "destructive",
+      });
+    } finally {
+      setLoadingReceiptAction(prev => (prev === actionKey ? null : prev));
+    }
   };
 
   return (
@@ -641,20 +716,30 @@ export default function SaleHistoryPage() {
                           size="icon"
                           variant="ghost"
                           onClick={() => handlePrint(sale)}
+                          disabled={loadingReceiptAction === `print-${sale._entryType || "sale"}-${sale.id}` || loadingReceiptAction === `pdf-${sale._entryType || "sale"}-${sale.id}`}
                           data-testid={`button-print-sale-${sale.id}`}
                           title="Print Receipt"
                           className={isReturn ? "text-red-600 hover:text-red-700 hover:bg-red-50" : ""}
                         >
-                          <Printer className="h-4 w-4" />
+                          {loadingReceiptAction === `print-${sale._entryType || "sale"}-${sale.id}` ? (
+                            <Loader2 className="h-4 w-4 animate-spin" />
+                          ) : (
+                            <Printer className="h-4 w-4" />
+                          )}
                         </Button>
                         <Button
                           size="icon"
                           variant="ghost"
                           onClick={() => handleDownloadPDF(sale)}
+                          disabled={loadingReceiptAction === `print-${sale._entryType || "sale"}-${sale.id}` || loadingReceiptAction === `pdf-${sale._entryType || "sale"}-${sale.id}`}
                           data-testid={`button-pdf-sale-${sale.id}`}
                           title="Download PDF"
                         >
-                          <FileDown className="h-4 w-4" />
+                          {loadingReceiptAction === `pdf-${sale._entryType || "sale"}-${sale.id}` ? (
+                            <Loader2 className="h-4 w-4 animate-spin" />
+                          ) : (
+                            <FileDown className="h-4 w-4" />
+                          )}
                         </Button>
                         <Button
                           size="icon"
