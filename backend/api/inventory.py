@@ -1,5 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from sqlalchemy.orm import Session
+from sqlalchemy import func, or_, asc, desc
+from sqlalchemy.orm import Session, selectinload
 from sqlalchemy.exc import IntegrityError
 from typing import List, Optional, Dict, Any
 from decimal import Decimal
@@ -198,13 +199,32 @@ def serialize_item(item: models.Item) -> Dict[str, Any]:
         "prices": prices,
     }
 
+def serialize_item_summary(item: models.Item) -> Dict[str, Any]:
+    """Slim camelCase serializer for the paginated Items table (excludes unused prices and duplicate snake_case keys)."""
+    return {
+        "id": item.id,
+        "name": item.name,
+        "nameUrdu": item.name_urdu or "",
+        "barcode": item.barcode,
+        "categoryName": item.category_name,
+        "manufacturerName": item.manufacturer_name,
+        "costPrice": float(item.cost_price) if item.cost_price is not None else 0.0,
+        "primaryPurchaseRate": float(item.primary_purchase_rate) if item.primary_purchase_rate is not None else 0.0,
+        "stock": float(item.stock) if item.stock is not None else 0.0,
+        "primaryUnit": item.primary_unit,
+        "secondaryUnit": item.secondary_unit,
+        "unitsInPrimary": item.units_in_primary or 1,
+        "reorderLevel": item.reorder_level or 0,
+        "expiryDate": item.expiry_date.isoformat() if item.expiry_date else None,
+    }
+
+
 @router.get("/items")
 def get_items(
     limit: Optional[int] = Query(None, ge=1, le=5000),
     offset: int = Query(0, ge=0),
     db: Session = Depends(get_db),
 ):
-    from sqlalchemy.orm import selectinload
     query = (
         db.query(models.Item)
         .options(selectinload(models.Item.prices))
@@ -218,9 +238,119 @@ def get_items(
     items = query.all()
     return [serialize_item(item) for item in items]
 
+
+@router.get("/items/paginated")
+def get_items_paginated(
+    page: int = Query(1, ge=1),
+    page_size: int = Query(50, ge=1, le=200),
+    search: Optional[str] = Query(None),
+    search_urdu: Optional[str] = Query(None),
+    category: Optional[str] = Query(None),
+    manufacturer: Optional[str] = Query(None),
+    sort_by: str = Query("name"),
+    sort_dir: str = Query("asc"),
+    db: Session = Depends(get_db),
+):
+    base_query = db.query(models.Item).filter(models.Item.is_active == True)
+
+    has_filters = False
+    search_term = (search or "").strip()
+    search_urdu_term = (search_urdu or "").strip()
+    category_term = (category or "").strip()
+    manufacturer_term = (manufacturer or "").strip()
+
+    if search_term:
+        has_filters = True
+        like_pat = f"%{search_term}%"
+        conditions = [
+            models.Item.name.ilike(like_pat),
+            models.Item.name_urdu.ilike(like_pat),
+            models.Item.barcode.ilike(like_pat),
+        ]
+        if search_urdu_term and search_urdu_term != search_term:
+            conditions.append(models.Item.name_urdu.ilike(f"%{search_urdu_term}%"))
+        base_query = base_query.filter(or_(*conditions))
+
+    if category_term:
+        has_filters = True
+        base_query = base_query.filter(models.Item.category_name.ilike(f"%{category_term}%"))
+
+    if manufacturer_term:
+        has_filters = True
+        base_query = base_query.filter(models.Item.manufacturer_name.ilike(f"%{manufacturer_term}%"))
+
+    # Aggregate KPIs over the complete filtered inventory (single lightweight SQL query)
+    agg = base_query.with_entities(
+        func.count(models.Item.id),
+        func.coalesce(func.sum(models.Item.stock), 0),
+        func.coalesce(func.sum(models.Item.cost_price * models.Item.stock), 0),
+    ).one()
+
+    total_filtered = int(agg[0] or 0)
+    total_quantity = float(agg[1] or 0)
+    total_stock_cost = float(agg[2] or 0)
+
+    if has_filters:
+        total_active_items = int(
+            db.query(func.count(models.Item.id))
+            .filter(models.Item.is_active == True)
+            .scalar()
+            or 0
+        )
+    else:
+        total_active_items = total_filtered
+
+    sort_columns = {
+        "name": models.Item.name,
+        "barcode": models.Item.barcode,
+        "category_name": models.Item.category_name,
+        "manufacturer_name": models.Item.manufacturer_name,
+        "cost_price": models.Item.cost_price,
+        "primary_purchase_rate": models.Item.primary_purchase_rate,
+        "stock": models.Item.stock,
+        "stock_value": models.Item.cost_price * models.Item.stock,
+        "reorder_level": models.Item.reorder_level,
+    }
+    sort_col = sort_columns.get(sort_by, models.Item.name)
+    order_expr = desc(sort_col) if sort_dir.lower() == "desc" else asc(sort_col)
+
+    total_pages = max(1, (total_filtered + page_size - 1) // page_size)
+    safe_page = min(page, total_pages)
+    offset = (safe_page - 1) * page_size
+
+    items = (
+        base_query
+        .order_by(order_expr, asc(models.Item.id))
+        .offset(offset)
+        .limit(page_size)
+        .all()
+    )
+
+    return {
+        "items": [serialize_item_summary(item) for item in items],
+        "pagination": {
+            "page": safe_page,
+            "pageSize": page_size,
+            "total": total_filtered,
+            "totalPages": total_pages,
+        },
+        "summary": {
+            "totalActiveItems": total_active_items,
+            "totalItems": total_filtered,
+            "totalQuantity": total_quantity,
+            "totalStockCost": total_stock_cost,
+        },
+    }
+
+
 @router.get("/items/{item_id}")
 def get_item(item_id: int, db: Session = Depends(get_db)):
-    db_item = db.query(models.Item).filter(models.Item.id == item_id).first()
+    db_item = (
+        db.query(models.Item)
+        .options(selectinload(models.Item.prices))
+        .filter(models.Item.id == item_id)
+        .first()
+    )
     if not db_item:
         raise HTTPException(status_code=404, detail="Item not found")
     return serialize_item(db_item)
