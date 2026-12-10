@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { useQuery, useMutation } from "@tanstack/react-query";
+import { useQuery, useMutation, keepPreviousData } from "@tanstack/react-query";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -9,7 +9,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Badge } from "@/components/ui/badge";
 import { api } from "@shared/routes";
 import { queryClient, apiRequest } from "@/lib/queryClient";
-import { Pencil, Users, FileText, Download, Search, BookOpen } from "lucide-react";
+import { Pencil, Users, FileText, Download, Search, BookOpen, ChevronLeft, ChevronRight } from "lucide-react";
 import { format } from "date-fns";
 import { useToast } from "@/hooks/use-toast";
 import jsPDF from "jspdf";
@@ -40,24 +40,46 @@ export default function CustomersPage() {
     bankAccountId: "",
   });
 
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(50);
+
   const [debouncedSearchQuery, setDebouncedSearchQuery] = useState(searchQuery);
   useEffect(() => {
     const t = setTimeout(() => setDebouncedSearchQuery(searchQuery), 300);
     return () => clearTimeout(t);
   }, [searchQuery]);
 
-  const customerQueryParams = debouncedSearchQuery ? `?search=${encodeURIComponent(debouncedSearchQuery)}` : "";
-  const { data: customers = [], isLoading: isLoadingCustomers } = useQuery<any[]>({
-    queryKey: [api.customers.list.path, debouncedSearchQuery],
-    queryFn: () => fetch(api.customers.list.path + customerQueryParams).then(async (r) => { if (!r.ok) return []; return r.json(); }),
+  useEffect(() => {
+    setPage(1);
+  }, [debouncedSearchQuery, pageSize]);
+
+  const { data: customersPageData, isLoading: isLoadingCustomers, isFetching: isFetchingCustomers } = useQuery<{
+    items: any[];
+    pagination: { page: number; pageSize: number; total: number; totalPages: number };
+    summary: { totalRecords: number; totalPendingBalance: number };
+  }>({
+    queryKey: ["/api/customers/paginated", debouncedSearchQuery, page, pageSize],
+    queryFn: async () => {
+      const params = new URLSearchParams({ page: String(page), page_size: String(pageSize) });
+      if (debouncedSearchQuery.trim()) params.set("search", debouncedSearchQuery.trim());
+      const r = await fetch(`/api/customers/paginated?${params.toString()}`);
+      if (!r.ok) {
+        return {
+          items: [],
+          pagination: { page: 1, pageSize, total: 0, totalPages: 1 },
+          summary: { totalRecords: 0, totalPendingBalance: 0 },
+        };
+      }
+      return r.json();
+    },
     staleTime: 30_000,
+    placeholderData: keepPreviousData,
   });
 
-  const filteredCustomers = customers.filter((c: any) =>
-    !searchQuery ||
-    c.name?.toLowerCase().includes(searchQuery.toLowerCase()) ||
-    (c.phone && c.phone.includes(searchQuery))
-  );
+  const customers = customersPageData?.items ?? [];
+  const customersPagination = customersPageData?.pagination ?? { page, pageSize, total: 0, totalPages: 1 };
+  const customersSummary = customersPageData?.summary ?? { totalRecords: 0, totalPendingBalance: 0 };
+  const filteredCustomers = customers;
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -74,6 +96,7 @@ export default function CustomersPage() {
   const { data: bankAccounts = [] } = useQuery<any[]>({
     queryKey: [api.bankAccounts.list.path],
     queryFn: () => fetch(api.bankAccounts.list.path).then(async (r) => { if (!r.ok) return []; return r.json(); }),
+    enabled: journalDialog,
   });
 
   const { data: statementData, isLoading: isLoadingStmt } = useQuery<any>({
@@ -97,6 +120,7 @@ export default function CustomersPage() {
       return json;
     },
     onSuccess: (res: any) => {
+      queryClient.invalidateQueries({ queryKey: ["/api/customers/paginated"] });
       queryClient.invalidateQueries({ queryKey: [api.customers.list.path] });
       queryClient.invalidateQueries({ queryKey: ["/api/customers"] });
       queryClient.invalidateQueries({ queryKey: ["/api/finance/overview"] });
@@ -163,12 +187,15 @@ export default function CustomersPage() {
     });
   };
 
-  const totalPendingBalance = customers.reduce((sum, c) => sum + Number(c.pendingBalance ?? c.pending_balance ?? 0), 0);
+  const totalPendingBalance = customersSummary.totalPendingBalance;
 
-  const generateCustomerCreditSheet = () => {
+  const generateCustomerCreditSheet = async () => {
+    const r = await fetch(api.customers.list.path);
+    const allCustomers = r.ok ? await r.json() : customers;
+    const allTotalPending = allCustomers.reduce((sum: number, c: any) => sum + Number(c.pendingBalance ?? c.pending_balance ?? 0), 0);
     const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
     const generatedDate = format(new Date(), "dd MMM yyyy");
-    const rows = customers.map((customer: any, index: number) => [
+    const rows = allCustomers.map((customer: any, index: number) => [
       (index + 1).toString(),
       customer.name || "—",
       customer.phone || "N/A",
@@ -193,7 +220,7 @@ export default function CustomersPage() {
         0: { cellWidth: 16, halign: "center" },
         3: { halign: "right" },
       },
-      foot: [["", "", "Total Pending Balance", `Rs. ${totalPendingBalance.toFixed(2)}`]],
+      foot: [["", "", "Total Pending Balance", `Rs. ${allTotalPending.toFixed(2)}`]],
       footStyles: { fillColor: [230, 240, 255], textColor: [30, 64, 175], fontStyle: "bold", fontSize: 10 },
     });
 
@@ -208,6 +235,7 @@ export default function CustomersPage() {
       return await r.json();
     },
     onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/customers/paginated"] });
       queryClient.invalidateQueries({ queryKey: [api.customers.list.path] });
       queryClient.invalidateQueries({ queryKey: ["/api/customers"] });
       handleClose();
@@ -420,6 +448,54 @@ export default function CustomersPage() {
               )}
             </tbody>
           </table>
+          <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-4 border-t mt-4 text-xs text-muted-foreground">
+            <div className="flex items-center gap-3">
+              <span>
+                Showing{" "}
+                <span className="font-medium text-foreground">
+                  {customersPagination.total === 0 ? 0 : (customersPagination.page - 1) * customersPagination.pageSize + 1}
+                </span>
+                –
+                <span className="font-medium text-foreground">
+                  {Math.min(customersPagination.page * customersPagination.pageSize, customersPagination.total)}
+                </span>{" "}
+                of <span className="font-medium text-foreground">{customersPagination.total}</span> customers
+              </span>
+              <Select value={String(pageSize)} onValueChange={(v) => setPageSize(Number(v))}>
+                <SelectTrigger className="h-7 w-20 text-xs">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="25">25</SelectItem>
+                  <SelectItem value="50">50</SelectItem>
+                  <SelectItem value="100">100</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="flex items-center gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-7 px-2 text-xs"
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                disabled={customersPagination.page <= 1 || isFetchingCustomers}
+              >
+                <ChevronLeft className="h-3.5 w-3.5 mr-1" /> Previous
+              </Button>
+              <span className="font-medium text-foreground">
+                Page {customersPagination.page} of {customersPagination.totalPages}
+              </span>
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-7 px-2 text-xs"
+                onClick={() => setPage((p) => Math.min(customersPagination.totalPages, p + 1))}
+                disabled={customersPagination.page >= customersPagination.totalPages || isFetchingCustomers}
+              >
+                Next <ChevronRight className="h-3.5 w-3.5 ml-1" />
+              </Button>
+            </div>
+          </div>
         </CardContent>
       </Card>
 
@@ -542,6 +618,54 @@ export default function CustomersPage() {
                       </tfoot>
                     )}
                   </table>
+          <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-4 border-t mt-4 text-xs text-muted-foreground">
+            <div className="flex items-center gap-3">
+              <span>
+                Showing{" "}
+                <span className="font-medium text-foreground">
+                  {customersPagination.total === 0 ? 0 : (customersPagination.page - 1) * customersPagination.pageSize + 1}
+                </span>
+                –
+                <span className="font-medium text-foreground">
+                  {Math.min(customersPagination.page * customersPagination.pageSize, customersPagination.total)}
+                </span>{" "}
+                of <span className="font-medium text-foreground">{customersPagination.total}</span> customers
+              </span>
+              <Select value={String(pageSize)} onValueChange={(v) => setPageSize(Number(v))}>
+                <SelectTrigger className="h-7 w-20 text-xs">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="25">25</SelectItem>
+                  <SelectItem value="50">50</SelectItem>
+                  <SelectItem value="100">100</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="flex items-center gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-7 px-2 text-xs"
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                disabled={customersPagination.page <= 1 || isFetchingCustomers}
+              >
+                <ChevronLeft className="h-3.5 w-3.5 mr-1" /> Previous
+              </Button>
+              <span className="font-medium text-foreground">
+                Page {customersPagination.page} of {customersPagination.totalPages}
+              </span>
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-7 px-2 text-xs"
+                onClick={() => setPage((p) => Math.min(customersPagination.totalPages, p + 1))}
+                disabled={customersPagination.page >= customersPagination.totalPages || isFetchingCustomers}
+              >
+                Next <ChevronRight className="h-3.5 w-3.5 ml-1" />
+              </Button>
+            </div>
+          </div>
                 </div>
               )}
             </div>

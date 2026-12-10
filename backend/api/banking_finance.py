@@ -1,4 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException, Query, status, Response, Request
+from sqlalchemy import func, or_, asc, desc
 from sqlalchemy.orm import Session
 from decimal import Decimal, ROUND_HALF_UP
 from typing import List, Optional, Dict, Any
@@ -562,7 +563,13 @@ def create_finance_journal(data: Dict[str, Any], db: Session = Depends(get_db)):
 # 6. Finance Payments & Customer/Vendor Receipts
 # ==========================================
 
-def serialize_payment_history_entry(r: models.FinancialTransaction, db: Session) -> Dict[str, Any]:
+def serialize_payment_history_entry(
+    r: models.FinancialTransaction,
+    db: Session,
+    customers_map: Optional[Dict[int, models.Customer]] = None,
+    vendors_map: Optional[Dict[int, models.Vendor]] = None,
+    banks_map: Optional[Dict[int, models.BankAccount]] = None,
+) -> Dict[str, Any]:
     entity_name = ""
     phone = ""
     customer_id = r.customer_id
@@ -572,7 +579,7 @@ def serialize_payment_history_entry(r: models.FinancialTransaction, db: Session)
     bank_data = None
 
     if customer_id:
-        c = db.query(models.Customer).filter(models.Customer.id == customer_id).first()
+        c = customers_map.get(customer_id) if customers_map is not None else db.query(models.Customer).filter(models.Customer.id == customer_id).first()
         if c:
             entity_name = c.name
             phone = c.phone or ""
@@ -583,7 +590,7 @@ def serialize_payment_history_entry(r: models.FinancialTransaction, db: Session)
                 "pendingBalance": float(c.pending_balance or 0),
             }
     elif vendor_id:
-        v = db.query(models.Vendor).filter(models.Vendor.id == vendor_id).first()
+        v = vendors_map.get(vendor_id) if vendors_map is not None else db.query(models.Vendor).filter(models.Vendor.id == vendor_id).first()
         if v:
             entity_name = v.name
             phone = v.contact or ""
@@ -595,7 +602,7 @@ def serialize_payment_history_entry(r: models.FinancialTransaction, db: Session)
             }
 
     if r.bank_account_id:
-        b = db.query(models.BankAccount).filter(models.BankAccount.id == r.bank_account_id).first()
+        b = banks_map.get(r.bank_account_id) if banks_map is not None else db.query(models.BankAccount).filter(models.BankAccount.id == r.bank_account_id).first()
         if b:
             bank_data = {
                 "id": b.id,
@@ -1091,22 +1098,43 @@ def delete_payment(
     db.commit()
     return {"success": True, "message": "Payment deleted, related data cleared, and serial freed"}
 
-@router.get("/finance/payment-history")
-def get_payment_history(
-    type: str = Query("received"), # "received" or "payment"
-    start_date: Optional[str] = Query(None, alias="startDate"),
-    end_date: Optional[str] = Query(None, alias="endDate"),
-    startDate: Optional[str] = Query(None),
-    endDate: Optional[str] = Query(None),
-    name: Optional[str] = Query(None),
-    db: Session = Depends(get_db)
-):
-    s_date = start_date or startDate
-    e_date = end_date or endDate
+def _batch_serialize_payment_history(records: List[models.FinancialTransaction], db: Session) -> List[Dict[str, Any]]:
+    """Batch-loads Customer, Vendor, and BankAccount references in at most 3 IN queries (eliminates N+1)."""
+    if not records:
+        return []
+    cust_ids = {r.customer_id for r in records if r.customer_id}
+    vend_ids = {r.vendor_id for r in records if r.vendor_id}
+    bank_ids = {r.bank_account_id for r in records if r.bank_account_id}
 
-    tx_type = "customer_receipt" if type == "received" else "vendor_payment"
+    customers_map = (
+        {c.id: c for c in db.query(models.Customer).filter(models.Customer.id.in_(cust_ids)).all()}
+        if cust_ids else {}
+    )
+    vendors_map = (
+        {v.id: v for v in db.query(models.Vendor).filter(models.Vendor.id.in_(vend_ids)).all()}
+        if vend_ids else {}
+    )
+    banks_map = (
+        {b.id: b for b in db.query(models.BankAccount).filter(models.BankAccount.id.in_(bank_ids)).all()}
+        if bank_ids else {}
+    )
+
+    return [
+        serialize_payment_history_entry(r, db, customers_map=customers_map, vendors_map=vendors_map, banks_map=banks_map)
+        for r in records
+    ]
+
+
+def _build_payment_history_query(
+    db: Session,
+    type_str: str,
+    s_date: Optional[str],
+    e_date: Optional[str],
+    name: Optional[str],
+):
+    tx_type = "customer_receipt" if type_str == "received" else "vendor_payment"
     query = db.query(models.FinancialTransaction).filter(models.FinancialTransaction.transaction_type == tx_type)
-    
+
     if s_date:
         try:
             start_val = datetime.strptime(str(s_date)[:10], "%Y-%m-%d").replace(hour=0, minute=0, second=0, microsecond=0)
@@ -1119,17 +1147,95 @@ def get_payment_history(
             query = query.filter(models.FinancialTransaction.date <= end_val)
         except Exception:
             pass
-        
+
+    name_term = (name or "").strip() if isinstance(name, str) else ""
+    if name_term:
+        like_pat = f"%{name_term}%"
+        query = (
+            query
+            .outerjoin(models.Customer, models.FinancialTransaction.customer_id == models.Customer.id)
+            .outerjoin(models.Vendor, models.FinancialTransaction.vendor_id == models.Vendor.id)
+            .filter(
+                or_(
+                    models.Customer.name.ilike(like_pat),
+                    models.Customer.phone.ilike(like_pat),
+                    models.Vendor.name.ilike(like_pat),
+                    models.Vendor.contact.ilike(like_pat),
+                )
+            )
+        )
+    return query
+
+
+@router.get("/finance/payment-history")
+def get_payment_history(
+    type: str = Query("received"),  # "received" or "payment"
+    start_date: Optional[str] = Query(None, alias="startDate"),
+    end_date: Optional[str] = Query(None, alias="endDate"),
+    startDate: Optional[str] = Query(None),
+    endDate: Optional[str] = Query(None),
+    name: Optional[str] = Query(None),
+    db: Session = Depends(get_db)
+):
+    s_date = start_date or startDate
+    e_date = end_date or endDate
+    query = _build_payment_history_query(db, type, s_date, e_date, name)
     records = query.order_by(models.FinancialTransaction.date.desc(), models.FinancialTransaction.id.desc()).all()
-    
-    result = []
-    for r in records:
-        entry = serialize_payment_history_entry(r, db)
-        if name and isinstance(name, str):
-            n_lower = name.lower()
-            if n_lower not in (entry.get("name") or "").lower() and n_lower not in (entry.get("phone") or "").lower():
-                continue
-        result.append(entry)
-        
-    return result
+    return _batch_serialize_payment_history(records, db)
+
+
+@router.get("/finance/payment-history/paginated")
+def get_payment_history_paginated(
+    type: str = Query("received"),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(50, ge=1, le=200),
+    start_date: Optional[str] = Query(None, alias="startDate"),
+    end_date: Optional[str] = Query(None, alias="endDate"),
+    startDate: Optional[str] = Query(None),
+    endDate: Optional[str] = Query(None),
+    name: Optional[str] = Query(None),
+    sort_by: str = Query("date"),
+    sort_dir: str = Query("desc"),
+    db: Session = Depends(get_db),
+):
+    s_date = start_date or startDate
+    e_date = end_date or endDate
+    base_query = _build_payment_history_query(db, type, s_date, e_date, name)
+
+    agg = base_query.with_entities(
+        func.count(models.FinancialTransaction.id),
+        func.coalesce(func.sum(models.FinancialTransaction.amount), 0),
+    ).one()
+    total = int(agg[0] or 0)
+    total_amount = float(agg[1] or 0)
+
+    sort_col = models.FinancialTransaction.amount if sort_by == "amount" else models.FinancialTransaction.date
+    order_expr = asc(sort_col) if sort_dir.lower() == "asc" else desc(sort_col)
+    id_tiebreak = asc(models.FinancialTransaction.id) if sort_dir.lower() == "asc" else desc(models.FinancialTransaction.id)
+
+    total_pages = max(1, (total + page_size - 1) // page_size)
+    safe_page = min(page, total_pages)
+    offset = (safe_page - 1) * page_size
+
+    records = (
+        base_query
+        .order_by(order_expr, id_tiebreak)
+        .offset(offset)
+        .limit(page_size)
+        .all()
+    )
+
+    return {
+        "items": _batch_serialize_payment_history(records, db),
+        "pagination": {
+            "page": safe_page,
+            "pageSize": page_size,
+            "total": total,
+            "totalPages": total_pages,
+        },
+        "summary": {
+            "totalRecords": total,
+            "totalAmount": total_amount,
+        },
+    }
 

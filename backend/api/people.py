@@ -1,6 +1,6 @@
 from backend.api.auth import require_admin, require_current_user
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from sqlalchemy import or_
+from sqlalchemy import or_, func, asc, desc
 from sqlalchemy.orm import Session, joinedload
 from sqlalchemy.exc import IntegrityError
 from typing import List, Dict, Any, Optional, Union
@@ -370,6 +370,83 @@ def get_customers(search: Optional[str] = Query(None), db: Session = Depends(get
             )
     customers = query.order_by(Customer.name.asc()).all()
     return [serialize_customer(c, db=db) for c in customers]
+
+def serialize_customer_summary(cust: Customer) -> Dict[str, Any]:
+    """Slim camelCase serializer for paginated Customers table."""
+    return {
+        "id": cust.id,
+        "name": cust.name,
+        "phone": cust.phone or "",
+        "address": cust.address or "",
+        "type": cust.type or "customer",
+        "pendingBalance": float(cust.pending_balance or 0),
+        "priceGroupId": cust.price_group_id,
+        "lastVisit": cust.last_visit.isoformat() if cust.last_visit else None,
+        "isActive": cust.is_active,
+    }
+
+
+@router.get("/customers/paginated")
+def get_customers_paginated(
+    page: int = Query(1, ge=1),
+    page_size: int = Query(50, ge=1, le=200),
+    search: Optional[str] = Query(None),
+    sort_by: str = Query("name"),
+    sort_dir: str = Query("asc"),
+    db: Session = Depends(get_db),
+):
+    base_query = db.query(Customer).filter(Customer.is_active == True)
+    s = (search or "").strip() if isinstance(search, str) else ""
+    if s:
+        base_query = base_query.filter(
+            or_(
+                Customer.name.ilike(f"%{s}%"),
+                Customer.phone.ilike(f"%{s}%"),
+            )
+        )
+
+    agg = base_query.with_entities(
+        func.count(Customer.id),
+        func.coalesce(func.sum(Customer.pending_balance), 0),
+    ).one()
+    total = int(agg[0] or 0)
+    total_pending = float(agg[1] or 0)
+
+    sort_map = {
+        "name": Customer.name,
+        "phone": Customer.phone,
+        "pending_balance": Customer.pending_balance,
+        "last_visit": Customer.last_visit,
+    }
+    sort_col = sort_map.get(sort_by, Customer.name)
+    order_expr = desc(sort_col) if sort_dir.lower() == "desc" else asc(sort_col)
+
+    total_pages = max(1, (total + page_size - 1) // page_size)
+    safe_page = min(page, total_pages)
+    offset = (safe_page - 1) * page_size
+
+    rows = (
+        base_query
+        .order_by(order_expr, asc(Customer.id))
+        .offset(offset)
+        .limit(page_size)
+        .all()
+    )
+
+    return {
+        "items": [serialize_customer_summary(c) for c in rows],
+        "pagination": {
+            "page": safe_page,
+            "pageSize": page_size,
+            "total": total,
+            "totalPages": total_pages,
+        },
+        "summary": {
+            "totalRecords": total,
+            "totalPendingBalance": total_pending,
+        },
+    }
+
 
 @router.get("/customers/{id}")
 def get_customer(id: int, db: Session = Depends(get_db)):
@@ -1163,6 +1240,84 @@ def get_vendors(search: Optional[str] = Query(None), db: Session = Depends(get_d
             )
     vendors = query.order_by(Vendor.name.asc()).all()
     return [serialize_vendor(v, db=db) for v in vendors]
+
+def serialize_vendor_summary(v: Vendor) -> Dict[str, Any]:
+    """Slim camelCase serializer for paginated Vendors table."""
+    return {
+        "id": v.id,
+        "name": v.name,
+        "contact": v.contact or "",
+        "address": v.address or "",
+        "distributorName": v.distributor_name or "",
+        "pendingBalance": float(v.pending_balance or 0),
+        "lastVisit": v.last_visit.isoformat() if v.last_visit else None,
+        "isActive": v.is_active,
+    }
+
+
+@router.get("/vendors/paginated")
+def get_vendors_paginated(
+    page: int = Query(1, ge=1),
+    page_size: int = Query(50, ge=1, le=200),
+    search: Optional[str] = Query(None),
+    sort_by: str = Query("name"),
+    sort_dir: str = Query("asc"),
+    db: Session = Depends(get_db),
+):
+    base_query = db.query(Vendor).filter(Vendor.is_active == True)
+    s = (search or "").strip() if isinstance(search, str) else ""
+    if s:
+        base_query = base_query.filter(
+            or_(
+                Vendor.name.ilike(f"%{s}%"),
+                Vendor.contact.ilike(f"%{s}%"),
+                Vendor.distributor_name.ilike(f"%{s}%"),
+            )
+        )
+
+    agg = base_query.with_entities(
+        func.count(Vendor.id),
+        func.coalesce(func.sum(Vendor.pending_balance), 0),
+    ).one()
+    total = int(agg[0] or 0)
+    total_pending = float(agg[1] or 0)
+
+    sort_map = {
+        "name": Vendor.name,
+        "contact": Vendor.contact,
+        "distributor_name": Vendor.distributor_name,
+        "pending_balance": Vendor.pending_balance,
+        "last_visit": Vendor.last_visit,
+    }
+    sort_col = sort_map.get(sort_by, Vendor.name)
+    order_expr = desc(sort_col) if sort_dir.lower() == "desc" else asc(sort_col)
+
+    total_pages = max(1, (total + page_size - 1) // page_size)
+    safe_page = min(page, total_pages)
+    offset = (safe_page - 1) * page_size
+
+    rows = (
+        base_query
+        .order_by(order_expr, asc(Vendor.id))
+        .offset(offset)
+        .limit(page_size)
+        .all()
+    )
+
+    return {
+        "items": [serialize_vendor_summary(v) for v in rows],
+        "pagination": {
+            "page": safe_page,
+            "pageSize": page_size,
+            "total": total,
+            "totalPages": total_pages,
+        },
+        "summary": {
+            "totalRecords": total,
+            "totalPendingBalance": total_pending,
+        },
+    }
+
 
 @router.get("/vendors/{id}")
 def get_vendor(id: int, db: Session = Depends(get_db)):

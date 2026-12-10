@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { useQuery, useMutation } from "@tanstack/react-query";
+import { useState, useEffect } from "react";
+import { useQuery, useMutation, keepPreviousData } from "@tanstack/react-query";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -8,7 +8,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { api } from "@shared/routes";
 import { queryClient } from "@/lib/queryClient";
-import { Plus, Pencil, Truck, FileText, Download, Search, BookOpen } from "lucide-react";
+import { Plus, Pencil, Truck, FileText, Download, Search, BookOpen, ChevronLeft, ChevronRight } from "lucide-react";
 import { format } from "date-fns";
 import { useToast } from "@/hooks/use-toast";
 import jsPDF from "jspdf";
@@ -39,22 +39,51 @@ export default function VendorsPage() {
     bankAccountId: "",
   });
 
-  const vendorQueryParams = searchQuery ? `?search=${encodeURIComponent(searchQuery)}` : "";
-  const { data: vendors = [], isLoading: isLoadingVendors } = useQuery<any[]>({
-    queryKey: [api.vendors.list.path, searchQuery],
-    queryFn: () => fetch(api.vendors.list.path + vendorQueryParams).then(async (r) => { if (!r.ok) return []; return r.json(); }),
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(50);
+  const [debouncedSearchQuery, setDebouncedSearchQuery] = useState(searchQuery);
+
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedSearchQuery(searchQuery), 300);
+    return () => clearTimeout(t);
+  }, [searchQuery]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [debouncedSearchQuery, pageSize]);
+
+  const { data: vendorsPageData, isLoading: isLoadingVendors, isFetching: isFetchingVendors } = useQuery<{
+    items: any[];
+    pagination: { page: number; pageSize: number; total: number; totalPages: number };
+    summary: { totalRecords: number; totalPendingBalance: number };
+  }>({
+    queryKey: ["/api/vendors/paginated", debouncedSearchQuery, page, pageSize],
+    queryFn: async () => {
+      const params = new URLSearchParams({ page: String(page), page_size: String(pageSize) });
+      if (debouncedSearchQuery.trim()) params.set("search", debouncedSearchQuery.trim());
+      const r = await fetch(`/api/vendors/paginated?${params.toString()}`);
+      if (!r.ok) {
+        return {
+          items: [],
+          pagination: { page: 1, pageSize, total: 0, totalPages: 1 },
+          summary: { totalRecords: 0, totalPendingBalance: 0 },
+        };
+      }
+      return r.json();
+    },
+    staleTime: 30_000,
+    placeholderData: keepPreviousData,
   });
 
-  const filteredVendors = vendors.filter((v: any) =>
-    !searchQuery ||
-    v.name?.toLowerCase().includes(searchQuery.toLowerCase()) ||
-    (v.contact && v.contact.includes(searchQuery)) ||
-    (v.distributorName && v.distributorName.toLowerCase().includes(searchQuery.toLowerCase()))
-  );
+  const vendors = vendorsPageData?.items ?? [];
+  const vendorsPagination = vendorsPageData?.pagination ?? { page, pageSize, total: 0, totalPages: 1 };
+  const vendorsSummary = vendorsPageData?.summary ?? { totalRecords: 0, totalPendingBalance: 0 };
+  const filteredVendors = vendors;
 
   const { data: bankAccounts = [] } = useQuery<any[]>({
     queryKey: [api.bankAccounts.list.path],
     queryFn: () => fetch(api.bankAccounts.list.path).then(async (r) => { if (!r.ok) return []; return r.json(); }),
+    enabled: journalDialog,
   });
 
   const { data: statementData, isLoading: isLoadingStmt } = useQuery<any>({
@@ -78,6 +107,7 @@ export default function VendorsPage() {
       return json;
     },
     onSuccess: (res: any) => {
+      queryClient.invalidateQueries({ queryKey: ["/api/vendors/paginated"] });
       queryClient.invalidateQueries({ queryKey: [api.vendors.list.path] });
       queryClient.invalidateQueries({ queryKey: ["/api/vendors"] });
       queryClient.invalidateQueries({ queryKey: ["/api/finance/overview"] });
@@ -144,12 +174,15 @@ export default function VendorsPage() {
     });
   };
 
-  const totalVendorBalance = vendors.reduce((sum, v) => sum + Number(v.pendingBalance ?? v.pending_balance ?? 0), 0);
+  const totalVendorBalance = vendorsSummary.totalPendingBalance;
 
-  const generateVendorBalanceSheet = () => {
+  const generateVendorBalanceSheet = async () => {
+    const r = await fetch(api.vendors.list.path);
+    const allVendors = r.ok ? await r.json() : vendors;
+    const allTotalVendorBalance = allVendors.reduce((sum: number, v: any) => sum + Number(v.pendingBalance ?? v.pending_balance ?? 0), 0);
     const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
     const generatedDate = format(new Date(), "dd MMM yyyy");
-    const rows = vendors.map((vendor: any, index: number) => [
+    const rows = allVendors.map((vendor: any, index: number) => [
       (index + 1).toString(),
       vendor.name || "—",
       vendor.contact || "N/A",
@@ -174,7 +207,7 @@ export default function VendorsPage() {
         0: { cellWidth: 16, halign: "center" },
         3: { halign: "right" },
       },
-      foot: [["", "", "Total Pending Balance", `Rs. ${totalVendorBalance.toFixed(2)}`]],
+      foot: [["", "", "Total Pending Balance", `Rs. ${allTotalVendorBalance.toFixed(2)}`]],
       footStyles: { fillColor: [255, 237, 213], textColor: [154, 52, 18], fontStyle: "bold", fontSize: 10 },
     });
 
@@ -247,6 +280,7 @@ export default function VendorsPage() {
       return json;
     },
     onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/vendors/paginated"] });
       queryClient.invalidateQueries({ queryKey: [api.vendors.list.path] });
       queryClient.invalidateQueries({ queryKey: ["/api/vendors"] });
       setShowVendorDialog(false);
@@ -402,6 +436,54 @@ export default function VendorsPage() {
                 )}
               </tbody>
             </table>
+            <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-4 border-t mt-4 text-xs text-muted-foreground">
+              <div className="flex items-center gap-3">
+                <span>
+                  Showing{" "}
+                  <span className="font-medium text-foreground">
+                    {vendorsPagination.total === 0 ? 0 : (vendorsPagination.page - 1) * vendorsPagination.pageSize + 1}
+                  </span>
+                  –
+                  <span className="font-medium text-foreground">
+                    {Math.min(vendorsPagination.page * vendorsPagination.pageSize, vendorsPagination.total)}
+                  </span>{" "}
+                  of <span className="font-medium text-foreground">{vendorsPagination.total}</span> vendors
+                </span>
+                <Select value={String(pageSize)} onValueChange={(v) => setPageSize(Number(v))}>
+                  <SelectTrigger className="h-7 w-20 text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="25">25</SelectItem>
+                    <SelectItem value="50">50</SelectItem>
+                    <SelectItem value="100">100</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="flex items-center gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="h-7 px-2 text-xs"
+                  onClick={() => setPage((p) => Math.max(1, p - 1))}
+                  disabled={vendorsPagination.page <= 1 || isFetchingVendors}
+                >
+                  <ChevronLeft className="h-3.5 w-3.5 mr-1" /> Previous
+                </Button>
+                <span className="font-medium text-foreground">
+                  Page {vendorsPagination.page} of {vendorsPagination.totalPages}
+                </span>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="h-7 px-2 text-xs"
+                  onClick={() => setPage((p) => Math.min(vendorsPagination.totalPages, p + 1))}
+                  disabled={vendorsPagination.page >= vendorsPagination.totalPages || isFetchingVendors}
+                >
+                  Next <ChevronRight className="h-3.5 w-3.5 ml-1" />
+                </Button>
+              </div>
+            </div>
           </div>
         </CardContent>
       </Card>
@@ -498,6 +580,54 @@ export default function VendorsPage() {
                       </tfoot>
                     )}
                   </table>
+            <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-4 border-t mt-4 text-xs text-muted-foreground">
+              <div className="flex items-center gap-3">
+                <span>
+                  Showing{" "}
+                  <span className="font-medium text-foreground">
+                    {vendorsPagination.total === 0 ? 0 : (vendorsPagination.page - 1) * vendorsPagination.pageSize + 1}
+                  </span>
+                  –
+                  <span className="font-medium text-foreground">
+                    {Math.min(vendorsPagination.page * vendorsPagination.pageSize, vendorsPagination.total)}
+                  </span>{" "}
+                  of <span className="font-medium text-foreground">{vendorsPagination.total}</span> vendors
+                </span>
+                <Select value={String(pageSize)} onValueChange={(v) => setPageSize(Number(v))}>
+                  <SelectTrigger className="h-7 w-20 text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="25">25</SelectItem>
+                    <SelectItem value="50">50</SelectItem>
+                    <SelectItem value="100">100</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="flex items-center gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="h-7 px-2 text-xs"
+                  onClick={() => setPage((p) => Math.max(1, p - 1))}
+                  disabled={vendorsPagination.page <= 1 || isFetchingVendors}
+                >
+                  <ChevronLeft className="h-3.5 w-3.5 mr-1" /> Previous
+                </Button>
+                <span className="font-medium text-foreground">
+                  Page {vendorsPagination.page} of {vendorsPagination.totalPages}
+                </span>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="h-7 px-2 text-xs"
+                  onClick={() => setPage((p) => Math.min(vendorsPagination.totalPages, p + 1))}
+                  disabled={vendorsPagination.page >= vendorsPagination.totalPages || isFetchingVendors}
+                >
+                  Next <ChevronRight className="h-3.5 w-3.5 ml-1" />
+                </Button>
+              </div>
+            </div>
                 </div>
               )}
             </div>

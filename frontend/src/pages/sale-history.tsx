@@ -1,5 +1,5 @@
-import React, { useState, useEffect } from "react";
-import { useQuery, useMutation } from "@tanstack/react-query";
+import React, { useState, useEffect, useMemo } from "react";
+import { useQuery, useMutation, keepPreviousData } from "@tanstack/react-query";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Input } from "@/components/ui/input";
@@ -9,7 +9,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { api } from "@shared/routes";
 import { format } from "date-fns";
-import { History, DollarSign, Clock, Edit2, Search, Plus, Minus, Trash2, ShoppingCart, Printer, FileDown, RefreshCw, Tag, Users, AlertCircle, ChevronDown, ChevronRight, Package, CreditCard, Banknote, RotateCcw } from "lucide-react";
+import { History, DollarSign, Clock, Edit2, Search, Plus, Minus, Trash2, ShoppingCart, Printer, FileDown, RefreshCw, Tag, Users, AlertCircle, ChevronDown, ChevronRight, ChevronLeft, Package, CreditCard, Banknote, RotateCcw } from "lucide-react";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { type Item, type Customer, type BankAccount } from "@shared/schema";
@@ -49,13 +49,38 @@ export default function SaleHistoryPage() {
   const [secondaryQty, setSecondaryQty] = useState("1");
   const [previewReceipt, setPreviewReceipt] = useState<ReceiptData | null>(null);
   const [expandedSaleIds, setExpandedSaleIds] = useState<Record<string, boolean>>({});
+  const [saleDetailsCache, setSaleDetailsCache] = useState<Record<string, any>>({});
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(50);
   const { toast } = useToast();
 
-  const toggleExpandSale = (key: string) => {
+  const fetchSaleDetail = async (sale: any) => {
+    const key = `${sale._entryType || "sale"}-${sale.id}`;
+    if (saleDetailsCache[key]) return saleDetailsCache[key];
+    if (Array.isArray(sale.items) && sale.items.length > 0) return sale;
+    const url = sale._entryType === "sale_return" ? `/api/sale-returns/${sale.id}` : `/api/sales/${sale.id}`;
+    try {
+      const r = await fetch(url);
+      if (r.ok) {
+        const full = await r.json();
+        setSaleDetailsCache(prev => ({ ...prev, [key]: full }));
+        return full;
+      }
+    } catch {
+      // fallback to summary
+    }
+    return sale;
+  };
+
+  const toggleExpandSale = (key: string, sale?: any) => {
+    const willExpand = !expandedSaleIds[key];
     setExpandedSaleIds(prev => ({
       ...prev,
-      [key]: !prev[key]
+      [key]: willExpand
     }));
+    if (willExpand && sale) {
+      fetchSaleDetail(sale);
+    }
   };
 
   const { data: companySettings } = useQuery<any>({
@@ -68,57 +93,98 @@ export default function SaleHistoryPage() {
     return () => clearTimeout(t);
   }, [receiptQuery]);
 
-  const queryParams = `?startDate=${startDate}&endDate=${endDate}${debouncedReceiptQuery.trim() ? `&receiptNumber=${encodeURIComponent(debouncedReceiptQuery.trim())}` : ""}`;
+  const [debouncedSearchQuery, setDebouncedSearchQuery] = useState(searchQuery);
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedSearchQuery(searchQuery), 300);
+    return () => clearTimeout(t);
+  }, [searchQuery]);
 
-  const { data: salesList = [], isLoading, refetch, isFetching } = useQuery<any[]>({
-    queryKey: [api.sales.list.path, startDate, endDate, debouncedReceiptQuery],
-    queryFn: () => fetch(api.sales.list.path + queryParams).then(async (r) => { if (!r.ok) return []; const res = await r.json(); return Array.isArray(res) ? res : (res?.items || []); }),
+  useEffect(() => {
+    setPage(1);
+  }, [startDate, endDate, debouncedReceiptQuery, debouncedSearchQuery, pageSize]);
+
+  const { data: salesPageData, isLoading, refetch, isFetching } = useQuery<{
+    items: any[];
+    pagination: { page: number; pageSize: number; total: number; totalPages: number };
+    summary: {
+      totalRecords: number;
+      totalRevenue: number;
+      totalDiscounts: number;
+      totalReceived: number;
+      totalNetRevenue: number;
+      totalPending: number;
+    };
+  }>({
+    queryKey: ["/api/sales/paginated", startDate, endDate, debouncedReceiptQuery, debouncedSearchQuery, page, pageSize],
+    queryFn: async () => {
+      const params = new URLSearchParams({
+        page: String(page),
+        page_size: String(pageSize),
+        startDate,
+        endDate,
+      });
+      if (debouncedReceiptQuery.trim()) params.set("receiptNumber", debouncedReceiptQuery.trim());
+      if (debouncedSearchQuery.trim()) params.set("search", debouncedSearchQuery.trim());
+      const r = await fetch(`/api/sales/paginated?${params.toString()}`);
+      if (!r.ok) {
+        return {
+          items: [],
+          pagination: { page: 1, pageSize, total: 0, totalPages: 1 },
+          summary: { totalRecords: 0, totalRevenue: 0, totalDiscounts: 0, totalReceived: 0, totalNetRevenue: 0, totalPending: 0 },
+        };
+      }
+      return r.json();
+    },
     staleTime: 15_000,
+    placeholderData: keepPreviousData,
   });
 
+  const salesList = salesPageData?.items ?? [];
+  const salesPagination = salesPageData?.pagination ?? { page, pageSize, total: 0, totalPages: 1 };
+  const salesSummary = salesPageData?.summary ?? {
+    totalRecords: 0,
+    totalRevenue: 0,
+    totalDiscounts: 0,
+    totalReceived: 0,
+    totalNetRevenue: 0,
+    totalPending: 0,
+  };
+
+  // Lazy-load lookup lists only if inline edit dialog is ever opened
   const { data: items = [] } = useQuery<Item[]>({
     queryKey: [api.items.list.path],
+    enabled: Boolean(editingSaleId),
   });
 
   const { data: customers = [] } = useQuery<Customer[]>({
     queryKey: [api.customers.list.path],
+    enabled: Boolean(editingSaleId),
   });
 
   const { data: bankAccounts = [] } = useQuery<BankAccount[]>({
     queryKey: [api.bankAccounts.list.path],
+    enabled: Boolean(editingSaleId),
   });
 
-  const filteredSales = salesList.filter((sale: any) => {
-    if (!searchQuery) return true;
-    const q = searchQuery.toLowerCase();
-    const custName = (sale.customer?.name || sale.customerName || sale.customer_name || "").toLowerCase();
-    const vendName = (sale.vendor?.name || sale.vendorName || sale.vendor_name || "").toLowerCase();
-    return custName.includes(q) || vendName.includes(q) || (!custName && !vendName && "walk-in".includes(q));
-  });
+  const filteredSales = useMemo(
+    () =>
+      salesList.map((s: any) => {
+        const key = `${s._entryType || "sale"}-${s.id}`;
+        const detail = saleDetailsCache[key];
+        return detail ? { ...s, items: detail.items || s.items } : s;
+      }),
+    [salesList, saleDetailsCache]
+  );
 
-  const totalRevenue = filteredSales.reduce((sum: number, sale: any) => {
-    const isReturn = sale._entryType === "sale_return";
-    const amt = Number(sale.totalAmount ?? sale.total_amount ?? 0);
-    return sum + (isReturn ? -amt : amt);
-  }, 0);
+  const totalRevenue = salesSummary.totalRevenue;
+  const totalDiscounts = salesSummary.totalDiscounts;
+  const totalReceived = salesSummary.totalReceived;
+  const totalNetRevenue = salesSummary.totalNetRevenue;
+  const totalPending = salesSummary.totalPending;
 
-  const totalDiscounts = filteredSales.reduce((sum: number, sale: any) => {
-    const isReturn = sale._entryType === "sale_return";
-    const disc = Number(sale.discount ?? 0);
-    return sum + (isReturn ? -disc : disc);
-  }, 0);
-
-  const totalReceived = filteredSales.reduce((sum: number, sale: any) => {
-    const isReturn = sale._entryType === "sale_return";
-    const amt = Number(sale.paidAmount ?? sale.paid_amount ?? 0);
-    return sum + (isReturn ? -amt : amt);
-  }, 0);
-
-  const totalNetRevenue = Math.max(0, totalRevenue - totalDiscounts);
-  const totalPending = Math.max(0, totalNetRevenue - totalReceived);
-
-  const filteredItems = items.filter(item => 
-    item.name.toLowerCase().includes(itemSearchTerm.toLowerCase())
+  const filteredItems = useMemo(
+    () => items.filter(item => item.name.toLowerCase().includes(itemSearchTerm.toLowerCase())),
+    [items, itemSearchTerm]
   );
 
   const deleteSaleMutation = useMutation({
@@ -133,10 +199,14 @@ export default function SaleHistoryPage() {
       return res.json();
     },
     onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/sales/paginated"] });
       queryClient.invalidateQueries({ queryKey: [api.sales.list.path] });
       queryClient.invalidateQueries({ queryKey: [api.customers.list.path] });
+      queryClient.invalidateQueries({ queryKey: ["/api/customers/paginated"] });
       queryClient.invalidateQueries({ queryKey: [api.vendors.list.path] });
+      queryClient.invalidateQueries({ queryKey: ["/api/vendors/paginated"] });
       queryClient.invalidateQueries({ queryKey: [api.items.list.path] });
+      queryClient.invalidateQueries({ queryKey: ["/api/items/paginated"] });
       queryClient.invalidateQueries({ queryKey: [api.bankAccounts.list.path] });
       queryClient.invalidateQueries({ queryKey: ["/api/cash-balance"] });
       queryClient.invalidateQueries({ queryKey: ["/api/reports/profit-summary"] });
@@ -514,7 +584,7 @@ export default function SaleHistoryPage() {
                     <TableCell className="font-mono font-bold text-primary whitespace-nowrap">
                       <button
                         type="button"
-                        onClick={() => toggleExpandSale(rowKey)}
+                        onClick={() => toggleExpandSale(rowKey, sale)}
                         className="inline-flex items-center gap-1.5 hover:underline focus:outline-hidden text-left"
                         title="Click to view item & payment breakdown"
                       >
@@ -659,6 +729,54 @@ export default function SaleHistoryPage() {
               )}
             </TableBody>
           </Table>
+          <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-4 border-t mt-4 text-xs text-muted-foreground">
+            <div className="flex items-center gap-3">
+              <span>
+                Showing{" "}
+                <span className="font-medium text-foreground">
+                  {salesPagination.total === 0 ? 0 : (salesPagination.page - 1) * salesPagination.pageSize + 1}
+                </span>
+                –
+                <span className="font-medium text-foreground">
+                  {Math.min(salesPagination.page * salesPagination.pageSize, salesPagination.total)}
+                </span>{" "}
+                of <span className="font-medium text-foreground">{salesPagination.total}</span> records
+              </span>
+              <Select value={String(pageSize)} onValueChange={(v) => setPageSize(Number(v))}>
+                <SelectTrigger className="h-7 w-20 text-xs">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="25">25</SelectItem>
+                  <SelectItem value="50">50</SelectItem>
+                  <SelectItem value="100">100</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="flex items-center gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-7 px-2 text-xs"
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                disabled={salesPagination.page <= 1 || isFetching}
+              >
+                <ChevronLeft className="h-3.5 w-3.5 mr-1" /> Previous
+              </Button>
+              <span className="font-medium text-foreground">
+                Page {salesPagination.page} of {salesPagination.totalPages}
+              </span>
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-7 px-2 text-xs"
+                onClick={() => setPage((p) => Math.min(salesPagination.totalPages, p + 1))}
+                disabled={salesPagination.page >= salesPagination.totalPages || isFetching}
+              >
+                Next <ChevronRight className="h-3.5 w-3.5 ml-1" />
+              </Button>
+            </div>
+          </div>
         </CardContent>
       </Card>
 

@@ -1,6 +1,6 @@
 import logging
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, Request
-from sqlalchemy import cast, String
+from sqlalchemy import cast, String, or_, and_, asc, desc
 from sqlalchemy.orm import Session
 from sqlalchemy.sql import func
 from decimal import Decimal, ROUND_HALF_UP
@@ -661,6 +661,254 @@ def get_last_sale_prices_bulk(
 
     return {"prices": prices, "details": details}
 
+def _parse_date_range(start_str: Optional[str], end_str: Optional[str]):
+    now_local = datetime.now()
+    if start_str:
+        try:
+            start_val = datetime.strptime(str(start_str)[:10], "%Y-%m-%d").replace(hour=0, minute=0, second=0, microsecond=0)
+        except Exception:
+            start_val = (now_local - timedelta(days=30)).replace(hour=0, minute=0, second=0, microsecond=0)
+    else:
+        start_val = (now_local - timedelta(days=30)).replace(hour=0, minute=0, second=0, microsecond=0)
+
+    if end_str:
+        try:
+            end_val = datetime.strptime(str(end_str)[:10], "%Y-%m-%d").replace(hour=23, minute=59, second=59, microsecond=999999)
+        except Exception:
+            end_val = now_local.replace(hour=23, minute=59, second=59, microsecond=999999)
+    else:
+        end_val = now_local.replace(hour=23, minute=59, second=59, microsecond=999999)
+    return start_val, end_val
+
+
+def _serialize_sale_summary(s: models.Sale, item_count: int = 0) -> Dict[str, Any]:
+    """Slim camelCase summary for Sale History table (line items fetched on demand when expanded/printed)."""
+    total_amt = float(s.total_amount or 0)
+    discount_amt = float(s.discount or 0)
+    paid_amt = float(s.paid_amount or 0)
+    bank_paid_amt = float(s.bank_paid or 0)
+    cash_paid_amt = max(0.0, paid_amt - bank_paid_amt)
+    customer_name = s.customer.name if s.customer else (s.vendor.name if s.vendor else "Walk-in Customer")
+    payment_method = s.payment_method or (
+        "split" if (bank_paid_amt > 0 and cash_paid_amt > 0) else ("bank" if bank_paid_amt > 0 else "cash")
+    )
+    return {
+        "id": s.id,
+        "receiptNumber": s.id,
+        "date": s.date.isoformat() if s.date else None,
+        "customerId": s.customer_id,
+        "vendorId": s.vendor_id,
+        "customerName": customer_name,
+        "customer": {"id": s.customer.id, "name": s.customer.name, "phone": s.customer.phone or ""} if s.customer else None,
+        "vendor": {"id": s.vendor.id, "name": s.vendor.name, "contact": s.vendor.contact or ""} if s.vendor else None,
+        "totalAmount": total_amt,
+        "discount": discount_amt,
+        "netAmount": max(0.0, total_amt - discount_amt),
+        "paidAmount": paid_amt,
+        "bankPaid": bank_paid_amt,
+        "cashPaid": cash_paid_amt,
+        "paymentMethod": payment_method,
+        "bankAccountId": s.bank_account_id,
+        "bankAccount": {"id": s.bank_account.id, "bankName": s.bank_account.bank_name} if s.bank_account else None,
+        "itemCount": item_count,
+        "items": [],
+        "_entryType": "sale",
+    }
+
+
+def _serialize_sale_return_summary(r: models.SaleReturn, item_count: int = 0) -> Dict[str, Any]:
+    amt = float(r.total_amount or 0)
+    c_paid = float(getattr(r, "cash_paid", 0) or 0)
+    b_paid = float(getattr(r, "bank_paid", 0) or 0)
+    ref_method = getattr(r, "refund_method", "credit") or "credit"
+    if c_paid == 0 and b_paid == 0:
+        if ref_method == "cash":
+            c_paid = amt
+        elif ref_method == "bank":
+            b_paid = amt
+    paid_amt = c_paid + b_paid
+    c_name = r.customer.name if r.customer else (r.vendor.name if getattr(r, "vendor", None) else "Walk-in Customer")
+    return {
+        "id": r.id,
+        "saleId": r.sale_id,
+        "receiptNumber": f"SR-{r.id}",
+        "date": r.date.isoformat() if r.date else None,
+        "customerId": r.customer_id,
+        "vendorId": getattr(r, "vendor_id", None),
+        "customerName": c_name,
+        "customer": {"id": r.customer.id, "name": r.customer.name, "phone": r.customer.phone or ""} if r.customer else None,
+        "totalAmount": amt,
+        "discount": 0.0,
+        "netAmount": amt,
+        "paidAmount": paid_amt,
+        "bankPaid": b_paid,
+        "cashPaid": c_paid,
+        "paymentMethod": ref_method,
+        "refundMethod": ref_method,
+        "notes": r.notes or "",
+        "itemCount": item_count,
+        "items": [],
+        "_entryType": "sale_return",
+    }
+
+
+@router.get("/sales/paginated")
+def get_sales_paginated(
+    page: int = Query(1, ge=1),
+    page_size: int = Query(50, ge=1, le=200),
+    start_date: Optional[str] = Query(None),
+    end_date: Optional[str] = Query(None),
+    startDate: Optional[str] = Query(None),
+    endDate: Optional[str] = Query(None),
+    receipt_number: Optional[str] = Query(None, alias="receiptNumber"),
+    search: Optional[str] = Query(None),
+    sort_by: str = Query("date"),
+    sort_dir: str = Query("desc"),
+    include_returns: bool = Query(True),
+    db: Session = Depends(get_db),
+):
+    start_str = start_date or startDate
+    end_str = end_date or endDate
+    start_val, end_val = _parse_date_range(start_str, end_str)
+    r_num = (receipt_number or "").strip() if isinstance(receipt_number, str) else ""
+    s_term = (search or "").strip() if isinstance(search, str) else ""
+
+    sales_q = db.query(models.Sale)
+    if start_str or not r_num:
+        sales_q = sales_q.filter(models.Sale.date >= start_val)
+    if end_str or not r_num:
+        sales_q = sales_q.filter(models.Sale.date <= end_val)
+    if r_num:
+        if r_num.isdigit():
+            sales_q = sales_q.filter(models.Sale.id == int(r_num))
+        else:
+            sales_q = sales_q.filter(cast(models.Sale.id, String).ilike(f"%{r_num}%"))
+    if s_term:
+        like_pat = f"%{s_term}%"
+        sales_q = (
+            sales_q
+            .outerjoin(models.Customer, models.Sale.customer_id == models.Customer.id)
+            .outerjoin(models.Vendor, models.Sale.vendor_id == models.Vendor.id)
+        )
+        conds = [models.Customer.name.ilike(like_pat), models.Vendor.name.ilike(like_pat)]
+        if s_term.lower() in "walk-in":
+            conds.append(and_(models.Sale.customer_id.is_(None), models.Sale.vendor_id.is_(None)))
+        sales_q = sales_q.filter(or_(*conds))
+
+    # Full-dataset SQL aggregate for sales
+    s_agg = sales_q.with_entities(
+        func.count(models.Sale.id),
+        func.coalesce(func.sum(models.Sale.total_amount), 0),
+        func.coalesce(func.sum(models.Sale.discount), 0),
+        func.coalesce(func.sum(models.Sale.paid_amount), 0),
+    ).one()
+    total_sales_cnt = int(s_agg[0] or 0)
+    sales_rev = float(s_agg[1] or 0)
+    sales_disc = float(s_agg[2] or 0)
+    sales_paid = float(s_agg[3] or 0)
+
+    total_ret_cnt = 0
+    ret_rev = 0.0
+    ret_paid = 0.0
+    returns_q = None
+    if include_returns:
+        returns_q = db.query(models.SaleReturn)
+        if start_str or not r_num:
+            returns_q = returns_q.filter(models.SaleReturn.date >= start_val)
+        if end_str or not r_num:
+            returns_q = returns_q.filter(models.SaleReturn.date <= end_val)
+        if r_num:
+            if r_num.isdigit():
+                returns_q = returns_q.filter(models.SaleReturn.id == int(r_num))
+            else:
+                returns_q = returns_q.filter(cast(models.SaleReturn.id, String).ilike(f"%{r_num}%"))
+        if s_term:
+            like_pat = f"%{s_term}%"
+            returns_q = (
+                returns_q
+                .outerjoin(models.Customer, models.SaleReturn.customer_id == models.Customer.id)
+                .outerjoin(models.Vendor, models.SaleReturn.vendor_id == models.Vendor.id)
+            )
+            conds = [models.Customer.name.ilike(like_pat), models.Vendor.name.ilike(like_pat)]
+            if s_term.lower() in "walk-in":
+                conds.append(and_(models.SaleReturn.customer_id.is_(None), models.SaleReturn.vendor_id.is_(None)))
+            returns_q = returns_q.filter(or_(*conds))
+
+        r_agg = returns_q.with_entities(
+            func.count(models.SaleReturn.id),
+            func.coalesce(func.sum(models.SaleReturn.total_amount), 0),
+            func.coalesce(func.sum(func.coalesce(models.SaleReturn.cash_paid, 0) + func.coalesce(models.SaleReturn.bank_paid, 0)), 0),
+        ).one()
+        total_ret_cnt = int(r_agg[0] or 0)
+        ret_rev = float(r_agg[1] or 0)
+        ret_paid = float(r_agg[2] or 0)
+
+    total_all = total_sales_cnt + total_ret_cnt
+    total_pages = max(1, (total_all + page_size - 1) // page_size)
+    safe_page = min(page, total_pages)
+    offset = (safe_page - 1) * page_size
+    fetch_cap = offset + page_size
+
+    is_asc = sort_dir.lower() == "asc"
+    s_col = models.Sale.total_amount if sort_by == "total_amount" else (models.Sale.paid_amount if sort_by == "paid_amount" else models.Sale.date)
+    s_order = asc(s_col) if is_asc else desc(s_col)
+    s_id_order = asc(models.Sale.id) if is_asc else desc(models.Sale.id)
+
+    sales_rows = (
+        sales_q
+        .options(joinedload(models.Sale.customer), joinedload(models.Sale.vendor), joinedload(models.Sale.bank_account))
+        .order_by(s_order, s_id_order)
+        .limit(fetch_cap)
+        .all()
+    )
+    combined = [_serialize_sale_summary(s) for s in sales_rows]
+
+    if include_returns and returns_q is not None and total_ret_cnt > 0:
+        r_col = models.SaleReturn.total_amount if sort_by == "total_amount" else models.SaleReturn.date
+        r_order = asc(r_col) if is_asc else desc(r_col)
+        r_id_order = asc(models.SaleReturn.id) if is_asc else desc(models.SaleReturn.id)
+        ret_rows = (
+            returns_q
+            .options(joinedload(models.SaleReturn.customer), joinedload(models.SaleReturn.vendor))
+            .order_by(r_order, r_id_order)
+            .limit(fetch_cap)
+            .all()
+        )
+        combined.extend([_serialize_sale_return_summary(r) for r in ret_rows])
+
+    sort_key_fn = (
+        (lambda x: (x["totalAmount"], x["id"])) if sort_by == "total_amount"
+        else ((lambda x: (x["paidAmount"], x["id"])) if sort_by == "paid_amount"
+              else (lambda x: (x["date"] or "", x["id"])))
+    )
+    combined.sort(key=sort_key_fn, reverse=not is_asc)
+    page_items = combined[offset:offset + page_size]
+
+    total_revenue = sales_rev - ret_rev
+    total_discounts = sales_disc
+    total_received = sales_paid - ret_paid
+    total_net_revenue = max(0.0, total_revenue - total_discounts)
+    total_pending = max(0.0, total_net_revenue - total_received)
+
+    return {
+        "items": page_items,
+        "pagination": {
+            "page": safe_page,
+            "pageSize": page_size,
+            "total": total_all,
+            "totalPages": total_pages,
+        },
+        "summary": {
+            "totalRecords": total_all,
+            "totalRevenue": total_revenue,
+            "totalDiscounts": total_discounts,
+            "totalReceived": total_received,
+            "totalNetRevenue": total_net_revenue,
+            "totalPending": total_pending,
+        },
+    }
+
+
 @router.get("/sales/{sale_id}")
 def get_sale(sale_id: int, db: Session = Depends(get_db)):
     sale = db.query(models.Sale).filter(models.Sale.id == sale_id).first()
@@ -1258,6 +1506,213 @@ def get_purchases(
 
     results.sort(key=lambda x: (x.get("date") or "", x.get("id") or 0), reverse=True)
     return results
+
+def _serialize_purchase_summary(p: models.Purchase) -> Dict[str, Any]:
+    """Slim camelCase summary for Purchase History table (line items fetched on demand when expanded/printed)."""
+    total_amt = float(p.total_amount or 0)
+    discount_amt = float(p.discount or 0)
+    paid_amt = float(p.paid_amount or 0)
+    bank_paid_amt = float(p.bank_paid or 0)
+    cash_paid_amt = max(0.0, paid_amt - bank_paid_amt)
+    v_name = p.vendor.name if p.vendor else (p.customer.name if p.customer else "Walk-in Vendor")
+    return {
+        "id": p.id,
+        "billNumber": p.id,
+        "date": p.date.isoformat() if p.date else None,
+        "vendorId": p.vendor_id,
+        "customerId": p.customer_id,
+        "vendorName": v_name,
+        "vendor": {"id": p.vendor.id, "name": p.vendor.name, "contact": p.vendor.contact or ""} if p.vendor else None,
+        "customer": {"id": p.customer.id, "name": p.customer.name, "phone": p.customer.phone or ""} if p.customer else None,
+        "totalAmount": total_amt,
+        "discount": discount_amt,
+        "netAmount": max(0.0, total_amt - discount_amt),
+        "paidAmount": paid_amt,
+        "bankPaid": bank_paid_amt,
+        "cashPaid": cash_paid_amt,
+        "paymentMethod": p.payment_method or ("split" if (bank_paid_amt > 0 and cash_paid_amt > 0) else ("bank" if bank_paid_amt > 0 else "cash")),
+        "bankAccountId": p.bank_account_id,
+        "bankAccount": {"id": p.bank_account.id, "bankName": p.bank_account.bank_name} if p.bank_account else None,
+        "notes": p.notes or "",
+        "items": [],
+        "_entryType": "purchase",
+    }
+
+
+def _serialize_purchase_return_summary(r: models.PurchaseReturn) -> Dict[str, Any]:
+    amt = float(r.total_amount or 0)
+    c_paid = float(getattr(r, "cash_paid", 0) or 0)
+    b_paid = float(getattr(r, "bank_paid", 0) or 0)
+    ref_method = getattr(r, "refund_method", "credit") or "credit"
+    if c_paid == 0 and b_paid == 0:
+        if ref_method == "cash":
+            c_paid = amt
+        elif ref_method == "bank":
+            b_paid = amt
+    paid_amt = c_paid + b_paid
+    v_name = r.vendor.name if r.vendor else (r.customer.name if getattr(r, "customer", None) else "Walk-in Vendor")
+    return {
+        "id": r.id,
+        "purchaseId": r.purchase_id,
+        "billNumber": f"PR-{r.id}",
+        "date": r.date.isoformat() if r.date else None,
+        "vendorId": r.vendor_id,
+        "customerId": getattr(r, "customer_id", None),
+        "vendorName": v_name,
+        "vendor": {"id": r.vendor.id, "name": r.vendor.name, "contact": r.vendor.contact or ""} if r.vendor else None,
+        "totalAmount": amt,
+        "discount": 0.0,
+        "netAmount": amt,
+        "paidAmount": paid_amt,
+        "bankPaid": b_paid,
+        "cashPaid": c_paid,
+        "paymentMethod": ref_method,
+        "refundMethod": ref_method,
+        "notes": r.notes or "",
+        "items": [],
+        "_entryType": "purchase_return",
+    }
+
+
+@router.get("/purchases/paginated")
+def get_purchases_paginated(
+    page: int = Query(1, ge=1),
+    page_size: int = Query(50, ge=1, le=200),
+    start_date: Optional[str] = Query(None, alias="startDate"),
+    end_date: Optional[str] = Query(None, alias="endDate"),
+    startDate: Optional[str] = Query(None),
+    endDate: Optional[str] = Query(None),
+    search: Optional[str] = Query(None),
+    sort_by: str = Query("date"),
+    sort_dir: str = Query("desc"),
+    include_returns: bool = Query(True),
+    db: Session = Depends(get_db),
+):
+    start_str = start_date or startDate
+    end_str = end_date or endDate
+    start_val, end_val = _parse_date_range(start_str, end_str)
+    s_term = (search or "").strip() if isinstance(search, str) else ""
+
+    purch_q = db.query(models.Purchase).filter(
+        models.Purchase.date >= start_val,
+        models.Purchase.date <= end_val,
+    )
+    if s_term:
+        like_pat = f"%{s_term}%"
+        purch_q = (
+            purch_q
+            .outerjoin(models.Vendor, models.Purchase.vendor_id == models.Vendor.id)
+            .outerjoin(models.Customer, models.Purchase.customer_id == models.Customer.id)
+        )
+        conds = [models.Vendor.name.ilike(like_pat), models.Customer.name.ilike(like_pat)]
+        if s_term.lower() in "walk-in":
+            conds.append(and_(models.Purchase.vendor_id.is_(None), models.Purchase.customer_id.is_(None)))
+        purch_q = purch_q.filter(or_(*conds))
+
+    p_agg = purch_q.with_entities(
+        func.count(models.Purchase.id),
+        func.coalesce(func.sum(models.Purchase.total_amount), 0),
+        func.coalesce(func.sum(models.Purchase.discount), 0),
+        func.coalesce(func.sum(models.Purchase.paid_amount), 0),
+    ).one()
+    total_purch_cnt = int(p_agg[0] or 0)
+    purch_bill = float(p_agg[1] or 0)
+    purch_disc = float(p_agg[2] or 0)
+    purch_paid = float(p_agg[3] or 0)
+
+    total_ret_cnt = 0
+    ret_bill = 0.0
+    ret_paid = 0.0
+    ret_q = None
+    if include_returns:
+        ret_q = db.query(models.PurchaseReturn).filter(
+            models.PurchaseReturn.date >= start_val,
+            models.PurchaseReturn.date <= end_val,
+        )
+        if s_term:
+            like_pat = f"%{s_term}%"
+            ret_q = (
+                ret_q
+                .outerjoin(models.Vendor, models.PurchaseReturn.vendor_id == models.Vendor.id)
+                .outerjoin(models.Customer, models.PurchaseReturn.customer_id == models.Customer.id)
+            )
+            conds = [models.Vendor.name.ilike(like_pat), models.Customer.name.ilike(like_pat)]
+            if s_term.lower() in "walk-in":
+                conds.append(and_(models.PurchaseReturn.vendor_id.is_(None), models.PurchaseReturn.customer_id.is_(None)))
+            ret_q = ret_q.filter(or_(*conds))
+
+        r_agg = ret_q.with_entities(
+            func.count(models.PurchaseReturn.id),
+            func.coalesce(func.sum(models.PurchaseReturn.total_amount), 0),
+            func.coalesce(func.sum(func.coalesce(models.PurchaseReturn.cash_paid, 0) + func.coalesce(models.PurchaseReturn.bank_paid, 0)), 0),
+        ).one()
+        total_ret_cnt = int(r_agg[0] or 0)
+        ret_bill = float(r_agg[1] or 0)
+        ret_paid = float(r_agg[2] or 0)
+
+    total_all = total_purch_cnt + total_ret_cnt
+    total_pages = max(1, (total_all + page_size - 1) // page_size)
+    safe_page = min(page, total_pages)
+    offset = (safe_page - 1) * page_size
+    fetch_cap = offset + page_size
+
+    is_asc = sort_dir.lower() == "asc"
+    p_col = models.Purchase.total_amount if sort_by == "total_amount" else (models.Purchase.paid_amount if sort_by == "paid_amount" else models.Purchase.date)
+    p_order = asc(p_col) if is_asc else desc(p_col)
+    p_id_order = asc(models.Purchase.id) if is_asc else desc(models.Purchase.id)
+
+    purch_rows = (
+        purch_q
+        .options(joinedload(models.Purchase.vendor), joinedload(models.Purchase.customer), joinedload(models.Purchase.bank_account))
+        .order_by(p_order, p_id_order)
+        .limit(fetch_cap)
+        .all()
+    )
+    combined = [_serialize_purchase_summary(p) for p in purch_rows]
+
+    if include_returns and ret_q is not None and total_ret_cnt > 0:
+        r_col = models.PurchaseReturn.total_amount if sort_by == "total_amount" else models.PurchaseReturn.date
+        r_order = asc(r_col) if is_asc else desc(r_col)
+        r_id_order = asc(models.PurchaseReturn.id) if is_asc else desc(models.PurchaseReturn.id)
+        ret_rows = (
+            ret_q
+            .options(joinedload(models.PurchaseReturn.vendor), joinedload(models.PurchaseReturn.customer))
+            .order_by(r_order, r_id_order)
+            .limit(fetch_cap)
+            .all()
+        )
+        combined.extend([_serialize_purchase_return_summary(r) for r in ret_rows])
+
+    sort_key_fn = (
+        (lambda x: (x["totalAmount"], x["id"])) if sort_by == "total_amount"
+        else ((lambda x: (x["paidAmount"], x["id"])) if sort_by == "paid_amount"
+              else (lambda x: (x["date"] or "", x["id"])))
+    )
+    combined.sort(key=sort_key_fn, reverse=not is_asc)
+    page_items = combined[offset:offset + page_size]
+
+    total_bill = purch_bill - ret_bill
+    total_discounts = purch_disc
+    total_paid = purch_paid - ret_paid
+    total_pending = total_bill - total_paid
+
+    return {
+        "items": page_items,
+        "pagination": {
+            "page": safe_page,
+            "pageSize": page_size,
+            "total": total_all,
+            "totalPages": total_pages,
+        },
+        "summary": {
+            "totalRecords": total_all,
+            "totalBill": total_bill,
+            "totalDiscounts": total_discounts,
+            "totalPaid": total_paid,
+            "totalPending": total_pending,
+        },
+    }
+
 
 @router.get("/purchases/{purchase_id}")
 def get_purchase(purchase_id: int, db: Session = Depends(get_db)):

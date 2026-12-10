@@ -1,6 +1,6 @@
-import { useState, useRef, useEffect } from "react";
-import { useMutation, useQuery } from "@tanstack/react-query";
-import { ArrowDownLeft, ArrowUpRight, Pencil, Search, Trash2, Building2, User, X } from "lucide-react";
+import { useState, useRef, useEffect, useMemo } from "react";
+import { useMutation, useQuery, keepPreviousData } from "@tanstack/react-query";
+import { ArrowDownLeft, ArrowUpRight, Pencil, Search, Trash2, Building2, User, X, ChevronLeft, ChevronRight } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -96,9 +96,21 @@ export function FinancePaymentPage({ mode }: FinancePaymentPageProps) {
   const [startDate, setStartDate] = useState(monthStart);
   const [endDate, setEndDate] = useState(todayString);
   const [historyName, setHistoryName] = useState("");
+  const [debouncedHistoryName, setDebouncedHistoryName] = useState("");
+  const [historyPage, setHistoryPage] = useState(1);
+  const [historyPageSize, setHistoryPageSize] = useState(50);
   const [showHistoryNames, setShowHistoryNames] = useState(false);
   const [activeHistoryIndex, setActiveHistoryIndex] = useState(0);
   const historyDropdownRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedHistoryName(historyName.trim()), 300);
+    return () => clearTimeout(t);
+  }, [historyName]);
+
+  useEffect(() => {
+    setHistoryPage(1);
+  }, [debouncedHistoryName, startDate, endDate, historyPageSize, mode]);
 
   // Edit / Delete State
   const [editingEntry, setEditingEntry] = useState<PaymentHistoryEntry | null>(null);
@@ -134,29 +146,41 @@ export function FinancePaymentPage({ mode }: FinancePaymentPageProps) {
     queryFn: () => fetch("/api/settings/company").then(async (response) => { if (!response.ok) return []; return response.json(); }),
   });
 
-  // Build unified party lists
-  const unifiedCustomers: UnifiedParty[] = customers.map((c) => ({
-    id: c.id,
-    type: "customer",
-    name: c.name,
-    contact: c.phone || "",
-    pendingBalance: Number(c.pendingBalance || 0),
-    address: c.address,
-  }));
+  // Build unified party lists (memoized)
+  const unifiedCustomers: UnifiedParty[] = useMemo(
+    () =>
+      customers.map((c) => ({
+        id: c.id,
+        type: "customer",
+        name: c.name,
+        contact: c.phone || "",
+        pendingBalance: Number(c.pendingBalance || 0),
+        address: c.address,
+      })),
+    [customers]
+  );
 
-  const unifiedVendors: UnifiedParty[] = vendors.map((v) => ({
-    id: v.id,
-    type: "vendor",
-    name: v.name,
-    contact: v.contact || "",
-    pendingBalance: Number(v.pendingBalance || 0),
-    address: v.address,
-  }));
+  const unifiedVendors: UnifiedParty[] = useMemo(
+    () =>
+      vendors.map((v) => ({
+        id: v.id,
+        type: "vendor",
+        name: v.name,
+        contact: v.contact || "",
+        pendingBalance: Number(v.pendingBalance || 0),
+        address: v.address,
+      })),
+    [vendors]
+  );
 
-  const allParties: UnifiedParty[] = [...unifiedCustomers, ...unifiedVendors];
+  const allParties: UnifiedParty[] = useMemo(
+    () => [...unifiedCustomers, ...unifiedVendors],
+    [unifiedCustomers, unifiedVendors]
+  );
 
-  const selectedParty = allParties.find(
-    (p) => p.type === selectedPartyType && p.id === selectedPartyId
+  const selectedParty = useMemo(
+    () => allParties.find((p) => p.type === selectedPartyType && p.id === selectedPartyId),
+    [allParties, selectedPartyType, selectedPartyId]
   );
 
   // Accounting resulting balance:
@@ -169,28 +193,32 @@ export function FinancePaymentPage({ mode }: FinancePaymentPageProps) {
         : (isReceive ? selectedParty.pendingBalance + amtNum : selectedParty.pendingBalance - amtNum))
     : 0;
 
-  // Filter parties for main selection dropdown
-  const filteredParties = allParties.filter((party) => {
-    if (partyTypeFilter !== "all" && party.type !== partyTypeFilter) {
-      return false;
-    }
+  // Filter parties for main selection dropdown (memoized)
+  const filteredParties = useMemo(() => {
     const search = partySearch.toLowerCase().trim();
-    if (!search) return true;
-    return (
-      party.name.toLowerCase().includes(search) ||
-      (party.contact && party.contact.toLowerCase().includes(search))
-    );
-  });
+    return allParties.filter((party) => {
+      if (partyTypeFilter !== "all" && party.type !== partyTypeFilter) {
+        return false;
+      }
+      if (!search) return true;
+      return (
+        party.name.toLowerCase().includes(search) ||
+        (party.contact && party.contact.toLowerCase().includes(search))
+      );
+    });
+  }, [allParties, partyTypeFilter, partySearch]);
 
-  // Filter parties for history filter dropdown
-  const filteredHistoryNames = allParties.filter((party) => {
+  // Filter parties for history filter dropdown (memoized)
+  const filteredHistoryNames = useMemo(() => {
     const search = historyName.toLowerCase().trim();
-    if (!search) return true;
-    return (
-      party.name.toLowerCase().includes(search) ||
-      (party.contact && party.contact.toLowerCase().includes(search))
-    );
-  });
+    return allParties.filter((party) => {
+      if (!search) return true;
+      return (
+        party.name.toLowerCase().includes(search) ||
+        (party.contact && party.contact.toLowerCase().includes(search))
+      );
+    });
+  }, [allParties, historyName]);
 
   // Keyboard scroll into view effects
   useEffect(() => {
@@ -212,21 +240,59 @@ export function FinancePaymentPage({ mode }: FinancePaymentPageProps) {
   }, [activeHistoryIndex, showHistoryNames]);
 
   const historyType = isReceive ? "received" : "payment";
-  const { data: historyResponse = [] } = useQuery<PaymentHistoryEntry[]>({
-    queryKey: ["/api/finance/payment-history", historyType, startDate, endDate, historyName],
-    queryFn: () => fetch(
-      `/api/finance/payment-history?type=${historyType}&startDate=${startDate}&endDate=${endDate}&name=${encodeURIComponent(historyName)}`
-    ).then(async (response) => { if (!response.ok) return []; return response.json(); }),
+  const { data: historyPageData, isFetching: isFetchingHistory } = useQuery<{
+    items: PaymentHistoryEntry[];
+    pagination: { page: number; pageSize: number; total: number; totalPages: number };
+    summary: { totalRecords: number; totalAmount: number };
+  }>({
+    queryKey: [
+      "/api/finance/payment-history/paginated",
+      historyType,
+      startDate,
+      endDate,
+      debouncedHistoryName,
+      historyPage,
+      historyPageSize,
+    ],
+    queryFn: async () => {
+      const params = new URLSearchParams({
+        type: historyType,
+        page: String(historyPage),
+        page_size: String(historyPageSize),
+        startDate,
+        endDate,
+      });
+      if (debouncedHistoryName) params.set("name", debouncedHistoryName);
+      const response = await fetch(`/api/finance/payment-history/paginated?${params.toString()}`);
+      if (!response.ok) {
+        return {
+          items: [],
+          pagination: { page: 1, pageSize: historyPageSize, total: 0, totalPages: 1 },
+          summary: { totalRecords: 0, totalAmount: 0 },
+        };
+      }
+      return response.json();
+    },
+    placeholderData: keepPreviousData,
   });
-  const history = Array.isArray(historyResponse) ? historyResponse : [];
+  const history = historyPageData?.items ?? [];
+  const historyPagination = historyPageData?.pagination ?? {
+    page: historyPage,
+    pageSize: historyPageSize,
+    total: 0,
+    totalPages: 1,
+  };
 
   const invalidatePaymentQueries = () => {
     queryClient.invalidateQueries({ queryKey: [api.customers.list.path] });
     queryClient.invalidateQueries({ queryKey: ["/api/customers"] });
+    queryClient.invalidateQueries({ queryKey: ["/api/customers/paginated"] });
     queryClient.invalidateQueries({ queryKey: [api.vendors.list.path] });
     queryClient.invalidateQueries({ queryKey: ["/api/vendors"] });
+    queryClient.invalidateQueries({ queryKey: ["/api/vendors/paginated"] });
     queryClient.invalidateQueries({ queryKey: [api.bankAccounts.list.path] });
     queryClient.invalidateQueries({ queryKey: ["/api/finance/payment-history"] });
+    queryClient.invalidateQueries({ queryKey: ["/api/finance/payment-history/paginated"] });
     queryClient.invalidateQueries({ queryKey: ["/api/finance/overview"] });
     queryClient.invalidateQueries({ queryKey: ["/api/finance/statement"] });
   };
@@ -874,6 +940,54 @@ export function FinancePaymentPage({ mode }: FinancePaymentPageProps) {
                 )}
               </tbody>
             </table>
+          </div>
+          <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-4 border-t mt-4 text-xs text-muted-foreground">
+            <div className="flex items-center gap-3">
+              <span>
+                Showing{" "}
+                <span className="font-medium text-foreground">
+                  {historyPagination.total === 0 ? 0 : (historyPagination.page - 1) * historyPagination.pageSize + 1}
+                </span>
+                –
+                <span className="font-medium text-foreground">
+                  {Math.min(historyPagination.page * historyPagination.pageSize, historyPagination.total)}
+                </span>{" "}
+                of <span className="font-medium text-foreground">{historyPagination.total}</span> entries
+              </span>
+              <Select value={String(historyPageSize)} onValueChange={(v) => setHistoryPageSize(Number(v))}>
+                <SelectTrigger className="h-7 w-20 text-xs">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="25">25</SelectItem>
+                  <SelectItem value="50">50</SelectItem>
+                  <SelectItem value="100">100</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="flex items-center gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-7 px-2 text-xs"
+                onClick={() => setHistoryPage((p) => Math.max(1, p - 1))}
+                disabled={historyPagination.page <= 1 || isFetchingHistory}
+              >
+                <ChevronLeft className="h-3.5 w-3.5 mr-1" /> Previous
+              </Button>
+              <span className="font-medium text-foreground">
+                Page {historyPagination.page} of {historyPagination.totalPages}
+              </span>
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-7 px-2 text-xs"
+                onClick={() => setHistoryPage((p) => Math.min(historyPagination.totalPages, p + 1))}
+                disabled={historyPagination.page >= historyPagination.totalPages || isFetchingHistory}
+              >
+                Next <ChevronRight className="h-3.5 w-3.5 ml-1" />
+              </Button>
+            </div>
           </div>
         </CardContent>
       </Card>

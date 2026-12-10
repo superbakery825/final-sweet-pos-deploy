@@ -1,5 +1,5 @@
-import { useState, Fragment } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useState, useEffect, useMemo, Fragment } from "react";
+import { useQuery, keepPreviousData } from "@tanstack/react-query";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Input } from "@/components/ui/input";
@@ -9,7 +9,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { api } from "@shared/routes";
 import { format } from "date-fns";
-import { History, DollarSign, Clock, Search, Printer, ShoppingCart, Truck, Pencil, Plus, Minus, Trash2, FileDown, RefreshCw, Tag, ChevronDown, ChevronRight, RotateCcw } from "lucide-react";
+import { History, DollarSign, Clock, Search, Printer, ShoppingCart, Truck, Pencil, Plus, Minus, Trash2, FileDown, RefreshCw, Tag, ChevronDown, ChevronRight, ChevronLeft, RotateCcw } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { type Customer, type Vendor } from "@shared/schema";
 import { apiRequest, queryClient } from "@/lib/queryClient";
@@ -34,71 +34,133 @@ export default function PurchaseHistoryPage() {
   const [editBankPaid, setEditBankPaid] = useState("0");
   const [editRefundMethod, setEditRefundMethod] = useState<string>("credit");
   const [expandedPurchaseIds, setExpandedPurchaseIds] = useState<Record<string, boolean>>({});
+  const [purchaseDetailsCache, setPurchaseDetailsCache] = useState<Record<string, any>>({});
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(50);
+  const [debouncedSearchQuery, setDebouncedSearchQuery] = useState("");
   const { toast } = useToast();
 
-  const toggleExpandPurchase = (id: string) => {
-    setExpandedPurchaseIds(prev => ({
-      ...prev,
-      [id]: !prev[id]
-    }));
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedSearchQuery(searchQuery.trim()), 300);
+    return () => clearTimeout(t);
+  }, [searchQuery]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [startDate, endDate, debouncedSearchQuery, pageSize]);
+
+  const fetchPurchaseDetail = async (purchase: any) => {
+    const key = `${purchase._entryType || "purchase"}-${purchase.id}`;
+    if (purchaseDetailsCache[key]) return purchaseDetailsCache[key];
+    if (Array.isArray(purchase.items) && purchase.items.length > 0) return purchase;
+    const url = purchase._entryType === "purchase_return" ? `/api/purchase-returns/${purchase.id}` : `/api/purchases/${purchase.id}`;
+    try {
+      const r = await fetch(url);
+      if (r.ok) {
+        const full = await r.json();
+        setPurchaseDetailsCache(prev => ({ ...prev, [key]: full }));
+        return full;
+      }
+    } catch {
+      // fallback to summary
+    }
+    return purchase;
   };
 
-  const queryParams = `?startDate=${startDate}&endDate=${endDate}`;
+  const toggleExpandPurchase = (id: string, purchase?: any) => {
+    const willExpand = !expandedPurchaseIds[id];
+    setExpandedPurchaseIds(prev => ({
+      ...prev,
+      [id]: willExpand
+    }));
+    if (willExpand && purchase) {
+      fetchPurchaseDetail(purchase);
+    }
+  };
 
-  const { data: purchaseList = [], isLoading, refetch, isFetching } = useQuery<any[]>({
-    queryKey: [api.purchases.list.path, startDate, endDate],
-    queryFn: () => fetch(api.purchases.list.path + queryParams).then(async (r) => { if (!r.ok) return []; return r.json(); }),
-    staleTime: 0,
-    refetchOnMount: "always",
+  const { data: purchasePageData, isLoading, refetch, isFetching } = useQuery<{
+    items: any[];
+    pagination: { page: number; pageSize: number; total: number; totalPages: number };
+    summary: {
+      totalRecords: number;
+      totalBill: number;
+      totalDiscounts: number;
+      totalPaid: number;
+      totalPending: number;
+    };
+  }>({
+    queryKey: ["/api/purchases/paginated", startDate, endDate, debouncedSearchQuery, page, pageSize],
+    queryFn: async () => {
+      const params = new URLSearchParams({
+        page: String(page),
+        page_size: String(pageSize),
+        startDate,
+        endDate,
+      });
+      if (debouncedSearchQuery) params.set("search", debouncedSearchQuery);
+      const r = await fetch(`/api/purchases/paginated?${params.toString()}`);
+      if (!r.ok) {
+        return {
+          items: [],
+          pagination: { page: 1, pageSize, total: 0, totalPages: 1 },
+          summary: { totalRecords: 0, totalBill: 0, totalDiscounts: 0, totalPaid: 0, totalPending: 0 },
+        };
+      }
+      return r.json();
+    },
+    staleTime: 15_000,
+    placeholderData: keepPreviousData,
   });
 
+  const purchaseList = purchasePageData?.items ?? [];
+  const purchasePagination = purchasePageData?.pagination ?? { page, pageSize, total: 0, totalPages: 1 };
+  const purchaseSummary = purchasePageData?.summary ?? {
+    totalRecords: 0,
+    totalBill: 0,
+    totalDiscounts: 0,
+    totalPaid: 0,
+    totalPending: 0,
+  };
+
+  // Lazy-load lookup lists only when inline edit dialog is opened
   const { data: vendors = [] } = useQuery<Vendor[]>({
     queryKey: [api.vendors.list.path],
+    enabled: Boolean(editingPurchase),
   });
   const { data: customers = [] } = useQuery<Customer[]>({
     queryKey: [api.customers.list.path],
     queryFn: () => fetch(api.customers.list.path).then(async (response) => { if (!response.ok) return []; return response.json(); }),
+    enabled: Boolean(editingPurchase),
   });
   const { data: items = [] } = useQuery<any[]>({
     queryKey: [api.items.list.path],
     queryFn: () => fetch(api.items.list.path).then(async (response) => { if (!response.ok) return []; return response.json(); }),
+    enabled: Boolean(editingPurchase),
   });
   const { data: bankAccounts = [] } = useQuery<any[]>({
     queryKey: [api.bankAccounts.list.path],
     queryFn: () => fetch(api.bankAccounts.list.path).then(async (response) => { if (!response.ok) return []; return response.json(); }),
+    enabled: Boolean(editingPurchase),
   });
 
   const { data: companySettings } = useQuery<any>({
     queryKey: ["/api/settings/company"],
   });
 
-  const filteredPurchases = purchaseList.filter((purchase: any) => {
-    if (!searchQuery) return true;
-    const q = searchQuery.toLowerCase();
-    const vendorName = (purchase.vendor?.name || purchase.vendorName || purchase.vendor_name || "").toLowerCase();
-    const customerName = (purchase.customer?.name || purchase.customerName || purchase.customer_name || "").toLowerCase();
-    return vendorName.includes(q) || customerName.includes(q) || (!vendorName && !customerName && "walk-in".includes(q));
-  });
+  const filteredPurchases = useMemo(
+    () =>
+      purchaseList.map((p: any) => {
+        const key = `${p._entryType || "purchase"}-${p.id}`;
+        const detail = purchaseDetailsCache[key];
+        return detail ? { ...p, items: detail.items || p.items } : p;
+      }),
+    [purchaseList, purchaseDetailsCache]
+  );
 
-  const totalBill = filteredPurchases.reduce((sum: number, p: any) => {
-    const isReturn = p._entryType === "purchase_return";
-    const amt = Number(p.totalAmount ?? p.total_amount ?? 0);
-    return sum + (isReturn ? -amt : amt);
-  }, 0);
-
-  const totalDiscounts = filteredPurchases.reduce((sum: number, p: any) => {
-    const isReturn = p._entryType === "purchase_return";
-    const disc = Number(p.discount ?? 0);
-    return sum + (isReturn ? -disc : disc);
-  }, 0);
-
-  const totalPaid = filteredPurchases.reduce((sum: number, p: any) => {
-    const isReturn = p._entryType === "purchase_return";
-    const amt = Number(p.paidAmount ?? p.paid_amount ?? 0);
-    return sum + (isReturn ? -amt : amt);
-  }, 0);
-
-  const totalPending = totalBill - totalPaid;
+  const totalBill = purchaseSummary.totalBill;
+  const totalDiscounts = purchaseSummary.totalDiscounts;
+  const totalPaid = purchaseSummary.totalPaid;
+  const totalPending = purchaseSummary.totalPending;
 
   const deletePurchaseMutation = useMutation({
     mutationFn: async (purchase: any) => {
@@ -112,10 +174,14 @@ export default function PurchaseHistoryPage() {
       return res.json();
     },
     onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/purchases/paginated"] });
       queryClient.invalidateQueries({ queryKey: [api.purchases.list.path] });
       queryClient.invalidateQueries({ queryKey: [api.vendors.list.path] });
+      queryClient.invalidateQueries({ queryKey: ["/api/vendors/paginated"] });
       queryClient.invalidateQueries({ queryKey: [api.customers.list.path] });
+      queryClient.invalidateQueries({ queryKey: ["/api/customers/paginated"] });
       queryClient.invalidateQueries({ queryKey: [api.items.list.path] });
+      queryClient.invalidateQueries({ queryKey: ["/api/items/paginated"] });
       queryClient.invalidateQueries({ queryKey: [api.bankAccounts.list.path] });
       queryClient.invalidateQueries({ queryKey: ["/api/cash-balance"] });
       queryClient.invalidateQueries({ queryKey: ["/api/finance/statement"] });
@@ -480,7 +546,7 @@ export default function PurchaseHistoryPage() {
                           <TableCell className="font-mono font-bold text-primary whitespace-nowrap">
                             <button
                               type="button"
-                              onClick={() => toggleExpandPurchase(rowKey)}
+                              onClick={() => toggleExpandPurchase(rowKey, purchase)}
                               className="inline-flex items-center gap-1.5 hover:underline focus:outline-hidden text-left"
                               title="Click to view item & payment breakdown"
                             >
@@ -621,6 +687,54 @@ export default function PurchaseHistoryPage() {
                   })}
                 </TableBody>
               </Table>
+              <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-4 border-t mt-4 text-xs text-muted-foreground">
+                <div className="flex items-center gap-3">
+                  <span>
+                    Showing{" "}
+                    <span className="font-medium text-foreground">
+                      {purchasePagination.total === 0 ? 0 : (purchasePagination.page - 1) * purchasePagination.pageSize + 1}
+                    </span>
+                    –
+                    <span className="font-medium text-foreground">
+                      {Math.min(purchasePagination.page * purchasePagination.pageSize, purchasePagination.total)}
+                    </span>{" "}
+                    of <span className="font-medium text-foreground">{purchasePagination.total}</span> records
+                  </span>
+                  <Select value={String(pageSize)} onValueChange={(v) => setPageSize(Number(v))}>
+                    <SelectTrigger className="h-7 w-20 text-xs">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="25">25</SelectItem>
+                      <SelectItem value="50">50</SelectItem>
+                      <SelectItem value="100">100</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="flex items-center gap-2">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="h-7 px-2 text-xs"
+                    onClick={() => setPage((p) => Math.max(1, p - 1))}
+                    disabled={purchasePagination.page <= 1 || isFetching}
+                  >
+                    <ChevronLeft className="h-3.5 w-3.5 mr-1" /> Previous
+                  </Button>
+                  <span className="font-medium text-foreground">
+                    Page {purchasePagination.page} of {purchasePagination.totalPages}
+                  </span>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="h-7 px-2 text-xs"
+                    onClick={() => setPage((p) => Math.min(purchasePagination.totalPages, p + 1))}
+                    disabled={purchasePagination.page >= purchasePagination.totalPages || isFetching}
+                  >
+                    Next <ChevronRight className="h-3.5 w-3.5 ml-1" />
+                  </Button>
+                </div>
+              </div>
             </div>
           )}
         </CardContent>
