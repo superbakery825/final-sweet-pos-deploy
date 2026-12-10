@@ -235,12 +235,6 @@ export default function Dashboard({ editSaleIdOverride = null, editReturnIdOverr
 
   const { data: companySettings } = useQuery<CompanySettings>({
     queryKey: ["/api/settings/company"],
-    queryFn: async () => {
-      const response = await fetch("/api/settings/company");
-      if (!response.ok) return {};
-      const data = await response.json();
-      return data && typeof data === "object" && !Array.isArray(data) ? data : {};
-    },
   });
 
   const { data: editSale, isLoading: isLoadingEditSale } = useQuery<any>({
@@ -372,7 +366,7 @@ export default function Dashboard({ editSaleIdOverride = null, editReturnIdOverr
     const resolvedName = receipt.customer?.name || receipt.customCustomerName || (isVendor ? "Walk-in Vendor" : "Walk-in");
     const hasAccountLedger = Boolean(receipt.customer && (previousBalance !== 0 || (net - received) !== 0));
     return {
-      companyName: companySettings?.companyName || "SUPER BAKERY",
+      companyName: companySettings?.companyName || (companySettings as any)?.company_name || "SUPER BAKERY",
       address: companySettings?.address,
       phone1: companySettings?.phone1,
       phone2: companySettings?.phone2,

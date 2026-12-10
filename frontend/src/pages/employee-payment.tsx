@@ -56,7 +56,6 @@ export default function EmployeePayment() {
   });
   const { data: companySettings } = useQuery<CompanySettings>({
     queryKey: ["/api/settings/company"],
-    queryFn: () => fetch("/api/settings/company").then(async (response) => { if (!response.ok) return []; return response.json(); }),
   });
   const { data: summary, isLoading } = useQuery<PayrollSummary>({
     queryKey: ["/api/employees/payroll-summary", employeeId, monthStart, today],

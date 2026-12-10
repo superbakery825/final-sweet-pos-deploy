@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Download, Printer } from "lucide-react";
@@ -29,6 +30,9 @@ function ReceiptRow({ label, value, strong = false }: { label: string; value: st
 
 export function ReceiptPreview({ data, onClose, onPrint = () => window.print() }: ReceiptPreviewProps) {
   const [language, setLanguage] = useState<"english" | "urdu">(data?.receiptLanguage || "english");
+  const { data: companySettings } = useQuery<any>({
+    queryKey: ["/api/settings/company"],
+  });
 
   useEffect(() => {
     if (data?.receiptLanguage) {
@@ -38,10 +42,25 @@ export function ReceiptPreview({ data, onClose, onPrint = () => window.print() }
 
   if (!data) return null;
 
+  const settingsCompanyName = companySettings?.companyName || companySettings?.company_name;
+  const isPlaceholderName = !data.companyName || data.companyName === "My Company" || data.companyName === "SUPER BAKERY";
+  const resolvedCompanyName = (isPlaceholderName && settingsCompanyName) ? settingsCompanyName : (data.companyName || settingsCompanyName || "My Company");
+  const resolvedAddress = data.address || companySettings?.address || undefined;
+  const resolvedPhone1 = data.phone1 || companySettings?.phone1 || companySettings?.phone_1 || undefined;
+  const resolvedPhone2 = data.phone2 || companySettings?.phone2 || companySettings?.phone_2 || undefined;
+  const resolvedReceiptData: ReceiptData = {
+    ...data,
+    companyName: resolvedCompanyName,
+    address: resolvedAddress,
+    phone1: resolvedPhone1,
+    phone2: resolvedPhone2,
+    receiptSettings: data.receiptSettings || companySettings,
+  };
+
   const totalQty = data.items.reduce((sum, item) => sum + Number(item.quantity || 0), 0);
   const isFinanceReceipt = data.receiptType === "finance";
   const partyLabel = data.partyLabel || "Customer";
-  const receiptSettings = getReceiptSettings(data.receiptSettings);
+  const receiptSettings = getReceiptSettings(resolvedReceiptData.receiptSettings);
   const isWalkIn = !data.customerName || data.customerName.toLowerCase() === "walk-in customer" || data.customerName.toLowerCase() === "walk-in" || data.customerName.toLowerCase() === "walk-in vendor";
   const displayName = isWalkIn ? "Walk-in" : data.customerName;
   const hasAccountLedger = data.hasAccountLedger ?? (!isWalkIn && (Boolean(data.previousBalance && Math.abs(data.previousBalance) > 0.001) || Boolean(data.totalPayable && Math.abs(data.totalPayable - data.balance) > 0.001)));
@@ -86,12 +105,12 @@ export function ReceiptPreview({ data, onClose, onPrint = () => window.print() }
             >
               <header className="mb-3 text-center">
                 <h2 className="font-bold tracking-[0.02em]" style={{ fontSize: Math.max(receiptSettings.receiptHeaderFontSize, 17) }}>
-                  {data.companyName}
+                  {resolvedCompanyName}
                 </h2>
-                {data.address && <p className="mt-1 text-[12px] font-medium">{data.address}</p>}
-                {(data.phone1 || data.phone2) && (
+                {resolvedAddress && <p className="mt-1 text-[12px] font-medium">{resolvedAddress}</p>}
+                {(resolvedPhone1 || resolvedPhone2) && (
                   <p className="mt-1 text-[11px] font-medium" dir="ltr">
-                    {[data.phone1, data.phone2].filter(Boolean).join("  ")}
+                    {[resolvedPhone1, resolvedPhone2].filter(Boolean).join("  ")}
                   </p>
                 )}
               </header>
@@ -207,10 +226,10 @@ export function ReceiptPreview({ data, onClose, onPrint = () => window.print() }
               data-testid="receipt-preview"
             >
               <header className="mb-3 text-center">
-                <h2 className="font-bold uppercase tracking-[0.08em]" style={{ fontSize: receiptSettings.receiptHeaderFontSize }}>{data.companyName}</h2>
-                {data.address && <p className="mt-1 text-[12px] font-semibold uppercase">{data.address}</p>}
-                {(data.phone1 || data.phone2) && (
-                  <p className="mt-1 text-[11px] font-semibold">{[data.phone1, data.phone2].filter(Boolean).join("  ")}</p>
+                <h2 className="font-bold uppercase tracking-[0.08em]" style={{ fontSize: receiptSettings.receiptHeaderFontSize }}>{resolvedCompanyName}</h2>
+                {resolvedAddress && <p className="mt-1 text-[12px] font-semibold uppercase">{resolvedAddress}</p>}
+                {(resolvedPhone1 || resolvedPhone2) && (
+                  <p className="mt-1 text-[11px] font-semibold">{[resolvedPhone1, resolvedPhone2].filter(Boolean).join("  ")}</p>
                 )}
               </header>
 
@@ -317,7 +336,7 @@ export function ReceiptPreview({ data, onClose, onPrint = () => window.print() }
             <Printer className="mr-2 h-4 w-4" />
             Print ({language === "urdu" ? "اردو" : "English"})
           </Button>
-          <Button variant="outline" onClick={() => downloadReceiptPDF({ ...data, receiptLanguage: language })} data-testid="button-download-pdf">
+          <Button variant="outline" onClick={() => downloadReceiptPDF({ ...resolvedReceiptData, receiptLanguage: language })} data-testid="button-download-pdf">
             <Download className="mr-2 h-4 w-4" />
             PDF
           </Button>

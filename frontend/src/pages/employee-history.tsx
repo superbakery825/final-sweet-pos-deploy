@@ -117,7 +117,6 @@ export default function EmployeeHistory() {
   });
   const { data: companySettings } = useQuery<CompanySettings>({
     queryKey: ["/api/settings/company"],
-    queryFn: () => fetch("/api/settings/company").then(async (response) => { if (!response.ok) return []; return response.json(); }),
   });
   const { data: bankAccounts = [] } = useQuery<BankAccount[]>({
     queryKey: ["/api/bank-accounts"],

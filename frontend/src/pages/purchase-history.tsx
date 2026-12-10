@@ -392,7 +392,7 @@ export default function PurchaseHistoryPage() {
     const displayName = isWalkIn ? "Walk-in" : rawName;
     const hasAccountLedger = Boolean(party && (previousBalance !== 0 || currentPendingBalance !== 0));
     return {
-      companyName: companySettings?.companyName || "SUPER BAKERY",
+      companyName: companySettings?.companyName || companySettings?.company_name || "SUPER BAKERY",
       address: companySettings?.address,
       phone1: companySettings?.phone1,
       phone2: companySettings?.phone2,

@@ -145,7 +145,6 @@ export default function SettingsPage() {
 
   const { data: companySettings, isLoading } = useQuery<Partial<CompanySettings>>({
     queryKey: ["/api/settings/company"],
-    queryFn: () => fetch("/api/settings/company").then(async (r) => { if (!r.ok) return []; return r.json(); }),
   });
 
   useEffect(() => {

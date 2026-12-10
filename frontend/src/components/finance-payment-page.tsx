@@ -138,12 +138,12 @@ export function FinancePaymentPage({ mode }: FinancePaymentPageProps) {
   });
   const { data: companySettings } = useQuery<{
     companyName?: string;
+    company_name?: string;
     address?: string | null;
     phone1?: string | null;
     phone2?: string | null;
   } & Partial<ReceiptSettings>>({
     queryKey: ["/api/settings/company"],
-    queryFn: () => fetch("/api/settings/company").then(async (response) => { if (!response.ok) return []; return response.json(); }),
   });
 
   // Build unified party lists (memoized)
@@ -317,7 +317,7 @@ export function FinancePaymentPage({ mode }: FinancePaymentPageProps) {
       const partyLabel = selectedParty?.type === "vendor" ? "Vendor" : "Customer";
 
       setReceiptData({
-        companyName: companySettings?.companyName || "My Company",
+        companyName: companySettings?.companyName || companySettings?.company_name || "My Company",
         address: companySettings?.address || undefined,
         phone1: companySettings?.phone1 || undefined,
         phone2: companySettings?.phone2 || undefined,

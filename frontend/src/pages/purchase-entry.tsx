@@ -485,7 +485,7 @@ export default function PurchaseEntryPage() {
     const displayName = isWalkIn ? "Walk-in" : rawVendorName;
     const hasAccountLedger = Boolean(receipt.vendor && (previousBalance !== 0 || (netPurch - received) !== 0));
     return {
-      companyName: companySettings?.companyName || "SUPER BAKERY",
+      companyName: companySettings?.companyName || companySettings?.company_name || "SUPER BAKERY",
       address: companySettings?.address,
       phone1: companySettings?.phone1,
       phone2: companySettings?.phone2,
@@ -910,7 +910,7 @@ export default function PurchaseEntryPage() {
       const doc = new jsPDF();
       const pageWidth = doc.internal.pageSize.width;
       doc.setFontSize(20);
-      doc.text(companySettings?.companyName || "SUPER BAKERY", pageWidth / 2, 15, { align: "center" });
+      doc.text(companySettings?.companyName || companySettings?.company_name || "SUPER BAKERY", pageWidth / 2, 15, { align: "center" });
       doc.setFontSize(12);
       doc.text("Purchase Receipt", pageWidth / 2, 22, { align: "center" });
       doc.setFontSize(10);
