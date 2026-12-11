@@ -194,7 +194,7 @@ export default function SettingsPage() {
   };
   const handleSaveReceipt = () => {
     if (receiptColumnsTotal !== 90) {
-      toast({ title: "Column widths must total 90%", description: "The remaining 10% is reserved for the item number column.", variant: "destructive" });
+      toast({ title: "Column widths must total 90%", description: "The four column widths must total 90% and are automatically scaled to 100% of the receipt table.", variant: "destructive" });
       return;
     }
     updateSettingsMutation.mutate({
@@ -314,7 +314,7 @@ export default function SettingsPage() {
               <Card>
                 <CardHeader>
                   <CardTitle className="flex items-center gap-2"><ReceiptText className="h-5 w-5" />Receipt layout</CardTitle>
-                  <CardDescription>These values apply to receipt preview, browser printing, and PDF downloads. The receipt now starts directly with Item Name; the four configurable columns total 90% and are fitted across the table.</CardDescription>
+                  <CardDescription>These values apply to receipt preview, browser printing, and PDF downloads. The four configurable columns total 90% and are automatically scaled across the full table width.</CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-6">
                   <div className="grid gap-2 sm:max-w-xs">

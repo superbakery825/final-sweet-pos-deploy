@@ -297,7 +297,7 @@ export const downloadReceiptPDF = (data: ReceiptData) => {
   ensureSpace(footerHeight);
   doc.setDrawColor(0, 0, 0);
   doc.setLineWidth(0.45);
-  doc.line(left, y, right, y);
+  doc.line(left, y, width - right, y);
   y += 4;
   doc.setFontSize(footerFontSize);
   doc.text(footerLines, width / 2, y, { align: "center" });

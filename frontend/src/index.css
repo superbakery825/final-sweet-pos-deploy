@@ -9,6 +9,31 @@
   }
 
   /* Thermal Receipt Mode (80mm) */
+  @page thermal {
+    size: 80mm auto;
+    margin: 0;
+  }
+
+  html:has(.thermal-receipt),
+  body:has(.thermal-receipt) {
+    margin: 0 !important;
+    padding: 0 !important;
+    width: 80mm !important;
+    height: auto !important;
+    min-height: 0 !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+  }
+
+  body:has(.thermal-receipt) #root {
+    display: none !important;
+  }
+
+  body:has(.thermal-receipt) [data-radix-dialog-overlay],
+  body:has(.thermal-receipt) .fixed.inset-0 {
+    display: none !important;
+  }
+
   body:has(.thermal-receipt) * {
     visibility: hidden;
   }
@@ -20,15 +45,24 @@
   .thermal-receipt {
     visibility: visible !important;
     position: static !important;
+    display: block !important;
+    page: thermal;
+    box-sizing: border-box !important;
     width: 72mm !important;
     max-width: 72mm !important;
-    padding: 2mm 2mm 2mm 2mm !important;
-    margin: 0 auto !important;
+    padding: 1mm 1.5mm !important;
+    margin: 0 !important;
     border: 0 !important;
     border-radius: 0 !important;
     box-shadow: none !important;
-    font-size: 9pt !important;
     font-family: 'Times New Roman', Times, serif !important;
+    overflow-wrap: break-word !important;
+  }
+
+  .thermal-receipt tr,
+  .thermal-receipt footer {
+    break-inside: avoid;
+    page-break-inside: avoid;
   }
 
   .thermal-receipt:not(.urdu-receipt) * {
@@ -38,6 +72,8 @@
   .receipt-preview-dialog {
     visibility: visible !important;
     position: static !important;
+    display: block !important;
+    inset: auto !important;
     transform: none !important;
     width: auto !important;
     max-width: none !important;
@@ -45,6 +81,7 @@
     max-height: none !important;
     overflow: visible !important;
     padding: 0 !important;
+    margin: 0 !important;
     border: 0 !important;
     box-shadow: none !important;
     background: transparent !important;

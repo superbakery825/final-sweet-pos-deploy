@@ -21,9 +21,9 @@ const quantity = (value: number) => {
 
 function ReceiptRow({ label, value, strong = false }: { label: string; value: string; strong?: boolean }) {
   return (
-    <div className={`flex items-baseline justify-between gap-2 ${strong ? "font-bold" : ""}`}>
-      <span>{label}</span>
-      <span className="shrink-0 tabular-nums font-mono" dir="ltr">{value}</span>
+    <div className={`flex min-w-0 items-baseline justify-between gap-1 ${strong ? "font-bold" : ""}`}>
+      <span className="min-w-0 break-words">{label}</span>
+      <span className="shrink-0 whitespace-nowrap tabular-nums font-mono" dir="ltr">{value}</span>
     </div>
   );
 }
@@ -163,10 +163,10 @@ export function ReceiptPreview({ data, onClose, onPrint = () => window.print() }
                   <table className="receipt-item-table mb-2 w-full table-fixed border-collapse" style={{ fontSize: receiptSettings.receiptBodyFontSize }}>
                     <thead>
                       <tr className="bg-black text-white">
-                        <th className="border border-black px-1 py-1 text-right font-semibold" style={{ width: "42%" }}>آئٹم کا نام</th>
-                        <th className="border border-black px-0.5 py-1 text-center font-semibold" style={{ width: "18%" }}>تعداد</th>
-                        <th className="border border-black px-0.5 py-1 text-left font-semibold" style={{ width: "18%" }}>قیمت</th>
-                        <th className="border border-black px-0.5 py-1 text-left font-semibold" style={{ width: "22%" }}>کل رقم</th>
+                        <th className="border border-black px-1 py-1 text-right font-semibold" style={{ width: `${receiptSettings.receiptItemNameWidth / 90 * 100}%` }}>آئٹم کا نام</th>
+                        <th className="border border-black px-0.5 py-1 text-center font-semibold" style={{ width: `${receiptSettings.receiptQuantityWidth / 90 * 100}%` }}>تعداد</th>
+                        <th className="border border-black px-0.5 py-1 text-left font-semibold" style={{ width: `${receiptSettings.receiptPriceWidth / 90 * 100}%` }}>قیمت</th>
+                        <th className="border border-black px-0.5 py-1 text-left font-semibold" style={{ width: `${receiptSettings.receiptTotalWidth / 90 * 100}%` }}>کل رقم</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -190,8 +190,8 @@ export function ReceiptPreview({ data, onClose, onPrint = () => window.print() }
                   </table>
 
                   <section className="border-t border-black pt-2">
-                    <div className="grid grid-cols-2 gap-x-4 leading-5" style={{ fontSize: receiptSettings.receiptFooterFontSize }}>
-                      <div>
+                    <div className="grid grid-cols-2 gap-x-2 leading-5" style={{ fontSize: receiptSettings.receiptFooterFontSize }}>
+                      <div className="min-w-0">
                         <ReceiptRow label="کل آئٹمز:" value={String(data.items.length)} />
                         <ReceiptRow label="کل تعداد:" value={quantity(totalQty)} />
                         {hasAccountLedger && (
@@ -202,7 +202,7 @@ export function ReceiptPreview({ data, onClose, onPrint = () => window.print() }
                           </>
                         )}
                       </div>
-                      <div>
+                      <div className="min-w-0">
                         <ReceiptRow label="کل بل:" value={money(data.totalAmount)} />
                         {data.discount > 0 && <ReceiptRow label="رعایت:" value={money(data.discount)} />}
                         {data.discount > 0 && <ReceiptRow label="خالص بل:" value={money(data.netBill)} strong />}
@@ -296,8 +296,8 @@ export function ReceiptPreview({ data, onClose, onPrint = () => window.print() }
                   </table>
 
                   <section className="border-t border-black pt-2">
-                    <div className="grid grid-cols-2 gap-x-4 leading-5" style={{ fontSize: receiptSettings.receiptFooterFontSize }}>
-                      <div>
+                    <div className="grid grid-cols-2 gap-x-2 leading-5" style={{ fontSize: receiptSettings.receiptFooterFontSize }}>
+                      <div className="min-w-0">
                         <ReceiptRow label="Total Items:" value={String(data.items.length)} />
                         <ReceiptRow label="Total Qty:" value={quantity(totalQty)} />
                         {hasAccountLedger && (
@@ -308,7 +308,7 @@ export function ReceiptPreview({ data, onClose, onPrint = () => window.print() }
                           </>
                         )}
                       </div>
-                      <div>
+                      <div className="min-w-0">
                         <ReceiptRow label="Total Bill:" value={money(data.totalAmount)} />
                         {data.discount > 0 && <ReceiptRow label="Less:" value={money(data.discount)} />}
                         {data.discount > 0 && <ReceiptRow label="Current Bill:" value={money(data.netBill)} strong />}
