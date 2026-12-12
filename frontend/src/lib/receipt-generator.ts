@@ -26,6 +26,9 @@ export interface ReceiptSettings {
   receiptFooterNote: string;
   receiptSmsEnabled: boolean;
   receiptSmsTemplate: string;
+  receiptPrintableWidthMm: number;
+  receiptHorizontalOffsetMm: number;
+  receiptTopPaddingMm: number;
 }
 
 export const DEFAULT_RECEIPT_SETTINGS: ReceiptSettings = {
@@ -40,7 +43,60 @@ export const DEFAULT_RECEIPT_SETTINGS: ReceiptSettings = {
   receiptFooterNote: "Thanks for shopping with us! Visit again.",
   receiptSmsEnabled: false,
   receiptSmsTemplate: "Thanks for shopping with us! Visit again. — {companyName}",
+  receiptPrintableWidthMm: 72,
+  receiptHorizontalOffsetMm: 0,
+  receiptTopPaddingMm: 0,
 };
+
+export interface NormalizedPrintCalibration {
+  paperWidthMm: number;
+  printableWidthMm: number;
+  requestedOffsetMm: number;
+  effectiveOffsetMm: number;
+  marginLeftMm: number;
+  marginRightMm: number;
+  topPaddingMm: number;
+  maxSafeOffsetMm: number;
+}
+
+export function getNormalizedPrintCalibration(
+  settings?: Partial<ReceiptSettings>,
+  paperWidthMm = 80,
+): NormalizedPrintCalibration {
+  const resolved = getReceiptSettings(settings);
+  const rawWidth = Number(resolved.receiptPrintableWidthMm);
+  const printableWidthMm = Number.isFinite(rawWidth)
+    ? Math.max(58, Math.min(78, rawWidth))
+    : 72;
+
+  const maxSafeOffsetMm = Number(((paperWidthMm - printableWidthMm) / 2).toFixed(2));
+  const rawOffset = Number(resolved.receiptHorizontalOffsetMm);
+  const requestedOffsetMm = Number.isFinite(rawOffset)
+    ? Math.max(-6, Math.min(6, rawOffset))
+    : 0;
+  const effectiveOffsetMm = Number(
+    Math.max(-maxSafeOffsetMm, Math.min(maxSafeOffsetMm, requestedOffsetMm)).toFixed(2),
+  );
+
+  const marginLeftMm = Number((maxSafeOffsetMm + effectiveOffsetMm).toFixed(2));
+  const marginRightMm = Number((paperWidthMm - printableWidthMm - marginLeftMm).toFixed(2));
+
+  const rawTop = Number(resolved.receiptTopPaddingMm);
+  const topPaddingMm = Number.isFinite(rawTop)
+    ? Number(Math.max(0, Math.min(15, rawTop)).toFixed(2))
+    : 0;
+
+  return {
+    paperWidthMm,
+    printableWidthMm,
+    requestedOffsetMm,
+    effectiveOffsetMm,
+    marginLeftMm,
+    marginRightMm,
+    topPaddingMm,
+    maxSafeOffsetMm,
+  };
+}
 
 export function getReceiptSettings(settings?: Partial<ReceiptSettings>): ReceiptSettings {
   return { ...DEFAULT_RECEIPT_SETTINGS, ...(settings || {}) };
@@ -104,11 +160,12 @@ export const downloadReceiptPDF = (data: ReceiptData) => {
     activeFont = ensureArabicFont(doc);
   }
 
+  const calibration = getNormalizedPrintCalibration(receiptSettings, 80);
   const width = doc.internal.pageSize.getWidth();
-  const left = 4;
-  const right = 4;
+  const left = calibration.marginLeftMm;
+  const right = calibration.marginRightMm;
   const bottom = doc.internal.pageSize.getHeight() - 8;
-  let y = 8;
+  let y = 8 + calibration.topPaddingMm;
 
   const ensureSpace = (height: number) => {
     if (y + height <= bottom) return;

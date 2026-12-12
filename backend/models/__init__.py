@@ -715,6 +715,9 @@ class CompanySetting(Base):
     receipt_footer_note = Column(String, default="Thanks for shopping with us! Visit again.", nullable=False)
     receipt_sms_enabled = Column(Boolean, default=False, nullable=False)
     receipt_sms_template = Column(String, default="Thanks for shopping with us! Visit again. — {companyName}", nullable=False)
+    receipt_printable_width_mm = Column(Float, default=72.0, nullable=False)
+    receipt_horizontal_offset_mm = Column(Float, default=0.0, nullable=False)
+    receipt_top_padding_mm = Column(Float, default=0.0, nullable=False)
 
 
 class Reminder(Base):

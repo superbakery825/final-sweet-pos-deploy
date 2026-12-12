@@ -48,10 +48,13 @@
     display: block !important;
     page: thermal;
     box-sizing: border-box !important;
-    width: 72mm !important;
-    max-width: 72mm !important;
-    padding: 1mm 1.5mm !important;
-    margin: 0 !important;
+    width: var(--receipt-print-width, 72mm) !important;
+    max-width: 80mm !important;
+    padding: var(--receipt-print-top-padding, 0mm) 1.5mm 1mm 1.5mm !important;
+    margin-top: 0 !important;
+    margin-bottom: 0 !important;
+    margin-left: var(--receipt-print-margin-left, 4mm) !important;
+    margin-right: auto !important;
     border: 0 !important;
     border-radius: 0 !important;
     box-shadow: none !important;

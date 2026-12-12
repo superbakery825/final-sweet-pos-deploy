@@ -11,7 +11,7 @@ import { useState, useEffect, useRef } from "react";
 import { queryClient, apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { Building, ImageIcon, MessageSquareText, Printer, ReceiptText, Settings, Trash2, Upload } from "lucide-react";
-import { DEFAULT_RECEIPT_SETTINGS, getReceiptSettings, type ReceiptSettings } from "@/lib/receipt-generator";
+import { DEFAULT_RECEIPT_SETTINGS, getReceiptSettings, getNormalizedPrintCalibration, type ReceiptSettings } from "@/lib/receipt-generator";
 
 interface CompanySettings extends ReceiptSettings {
   id?: number;
@@ -189,6 +189,7 @@ export default function SettingsPage() {
     + companyForm.receiptPriceWidth
     + companyForm.receiptTotalWidth;
   const receiptSettings = getReceiptSettings(companyForm);
+  const printCalibration = getNormalizedPrintCalibration(receiptSettings);
   const updateReceiptValue = <K extends keyof ReceiptSettings>(key: K, value: ReceiptSettings[K]) => {
     setCompanyForm((current) => ({ ...current, [key]: value }));
   };
@@ -209,6 +210,9 @@ export default function SettingsPage() {
       receiptFooterNote: companyForm.receiptFooterNote,
       receiptSmsEnabled: companyForm.receiptSmsEnabled,
       receiptSmsTemplate: companyForm.receiptSmsTemplate,
+      receiptPrintableWidthMm: printCalibration.printableWidthMm,
+      receiptHorizontalOffsetMm: printCalibration.effectiveOffsetMm,
+      receiptTopPaddingMm: printCalibration.topPaddingMm,
     });
   };
 
@@ -339,6 +343,62 @@ export default function SettingsPage() {
                       ))}
                     </div>
                   </fieldset>
+                </CardContent>
+              </Card>
+
+              <Card>
+                <CardHeader>
+                  <CardTitle className="flex items-center gap-2"><Printer className="h-5 w-5" />Thermal print calibration (80mm)</CardTitle>
+                  <CardDescription>Fine-tune alignment for physical 80mm thermal printers. The receipt is centered inside the 80mm roll by default and automatically clamped so calibration cannot cause horizontal overflow.</CardDescription>
+                </CardHeader>
+                <CardContent className="space-y-4">
+                  <div className="grid gap-4 sm:grid-cols-3">
+                    <div className="grid gap-2">
+                      <Label htmlFor="receiptPrintableWidthMm">Printable receipt width (mm)</Label>
+                      <Input
+                        id="receiptPrintableWidthMm"
+                        type="number"
+                        step={0.5}
+                        min={58}
+                        max={78}
+                        value={companyForm.receiptPrintableWidthMm}
+                        onChange={(e) => updateReceiptValue("receiptPrintableWidthMm", asNumber(e.target.value))}
+                        data-testid="input-receipt-printable-width"
+                      />
+                      <p className="text-xs text-muted-foreground">58–78 mm (default 72 mm)</p>
+                    </div>
+                    <div className="grid gap-2">
+                      <Label htmlFor="receiptHorizontalOffsetMm">Horizontal print offset (mm)</Label>
+                      <Input
+                        id="receiptHorizontalOffsetMm"
+                        type="number"
+                        step={0.5}
+                        min={-printCalibration.maxSafeOffsetMm}
+                        max={printCalibration.maxSafeOffsetMm}
+                        value={companyForm.receiptHorizontalOffsetMm}
+                        onChange={(e) => updateReceiptValue("receiptHorizontalOffsetMm", asNumber(e.target.value))}
+                        data-testid="input-receipt-horizontal-offset"
+                      />
+                      <p className="text-xs text-muted-foreground">-{printCalibration.maxSafeOffsetMm} to +{printCalibration.maxSafeOffsetMm} mm (+ shifts right, - shifts left)</p>
+                    </div>
+                    <div className="grid gap-2">
+                      <Label htmlFor="receiptTopPaddingMm">Top print padding (mm)</Label>
+                      <Input
+                        id="receiptTopPaddingMm"
+                        type="number"
+                        step={0.5}
+                        min={0}
+                        max={15}
+                        value={companyForm.receiptTopPaddingMm}
+                        onChange={(e) => updateReceiptValue("receiptTopPaddingMm", asNumber(e.target.value))}
+                        data-testid="input-receipt-top-padding"
+                      />
+                      <p className="text-xs text-muted-foreground">0–15 mm (default 0 mm)</p>
+                    </div>
+                  </div>
+                  <div className="rounded-lg border bg-muted/30 px-3 py-2 text-xs text-muted-foreground" data-testid="receipt-calibration-summary">
+                    Effective 80mm layout: <strong>{printCalibration.marginLeftMm} mm</strong> left margin + <strong>{printCalibration.printableWidthMm} mm</strong> receipt + <strong>{printCalibration.marginRightMm} mm</strong> right margin = <strong>{printCalibration.paperWidthMm} mm</strong> total (top padding: <strong>{printCalibration.topPaddingMm} mm</strong>).
+                  </div>
                 </CardContent>
               </Card>
 

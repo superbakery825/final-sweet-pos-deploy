@@ -1,10 +1,10 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, type CSSProperties } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Download, Printer } from "lucide-react";
 import { format } from "date-fns";
-import { ReceiptData, downloadReceiptPDF, getReceiptSettings } from "@/lib/receipt-generator";
+import { ReceiptData, downloadReceiptPDF, getReceiptSettings, getNormalizedPrintCalibration } from "@/lib/receipt-generator";
 
 interface ReceiptPreviewProps {
   data: ReceiptData | null;
@@ -61,6 +61,12 @@ export function ReceiptPreview({ data, onClose, onPrint = () => window.print() }
   const isFinanceReceipt = data.receiptType === "finance";
   const partyLabel = data.partyLabel || "Customer";
   const receiptSettings = getReceiptSettings(resolvedReceiptData.receiptSettings);
+  const printCalibration = getNormalizedPrintCalibration(receiptSettings);
+  const printCalibrationStyle = {
+    "--receipt-print-width": `${printCalibration.printableWidthMm}mm`,
+    "--receipt-print-margin-left": `${printCalibration.marginLeftMm}mm`,
+    "--receipt-print-top-padding": `${printCalibration.topPaddingMm}mm`,
+  } as CSSProperties;
   const isWalkIn = !data.customerName || data.customerName.toLowerCase() === "walk-in customer" || data.customerName.toLowerCase() === "walk-in" || data.customerName.toLowerCase() === "walk-in vendor";
   const displayName = isWalkIn ? "Walk-in" : data.customerName;
   const hasAccountLedger = data.hasAccountLedger ?? (!isWalkIn && (Boolean(data.previousBalance && Math.abs(data.previousBalance) > 0.001) || Boolean(data.totalPayable && Math.abs(data.totalPayable - data.balance) > 0.001)));
@@ -101,6 +107,7 @@ export function ReceiptPreview({ data, onClose, onPrint = () => window.print() }
             <article
               className="thermal-receipt urdu-receipt receipt-sample-layout mx-auto w-[320px] bg-white px-3 py-4 text-black font-urdu leading-[1.4]"
               dir="rtl"
+              style={printCalibrationStyle}
               data-testid="receipt-preview-urdu"
             >
               <header className="mb-3 text-center">
@@ -223,6 +230,7 @@ export function ReceiptPreview({ data, onClose, onPrint = () => window.print() }
             /* ENGLISH RECEIPT FORMAT (ORIGINAL PRESERVED) */
             <article
               className="thermal-receipt receipt-sample-layout mx-auto w-[320px] bg-white px-3 py-4 text-black font-serif leading-[1.3]"
+              style={printCalibrationStyle}
               data-testid="receipt-preview"
             >
               <header className="mb-3 text-center">

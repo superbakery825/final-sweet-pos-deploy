@@ -45,6 +45,12 @@ def serialize_company_settings(cs: models.CompanySetting) -> Dict[str, Any]:
         "receipt_sms_enabled": bool(cs.receipt_sms_enabled),
         "receiptSmsTemplate": cs.receipt_sms_template or "Thanks for shopping with us! Visit again. — {companyName}",
         "receipt_sms_template": cs.receipt_sms_template or "Thanks for shopping with us! Visit again. — {companyName}",
+        "receiptPrintableWidthMm": float(cs.receipt_printable_width_mm if cs.receipt_printable_width_mm is not None else 72.0),
+        "receipt_printable_width_mm": float(cs.receipt_printable_width_mm if cs.receipt_printable_width_mm is not None else 72.0),
+        "receiptHorizontalOffsetMm": float(cs.receipt_horizontal_offset_mm if cs.receipt_horizontal_offset_mm is not None else 0.0),
+        "receipt_horizontal_offset_mm": float(cs.receipt_horizontal_offset_mm if cs.receipt_horizontal_offset_mm is not None else 0.0),
+        "receiptTopPaddingMm": float(cs.receipt_top_padding_mm if cs.receipt_top_padding_mm is not None else 0.0),
+        "receipt_top_padding_mm": float(cs.receipt_top_padding_mm if cs.receipt_top_padding_mm is not None else 0.0),
     }
 
 @router.get("/company")
@@ -100,11 +106,24 @@ def update_company_settings(data: Dict[str, Any], db: Session = Depends(get_db))
         "receipt_sms_enabled": "receipt_sms_enabled",
         "receiptSmsTemplate": "receipt_sms_template",
         "receipt_sms_template": "receipt_sms_template",
+        "receiptPrintableWidthMm": "receipt_printable_width_mm",
+        "receipt_printable_width_mm": "receipt_printable_width_mm",
+        "receiptHorizontalOffsetMm": "receipt_horizontal_offset_mm",
+        "receipt_horizontal_offset_mm": "receipt_horizontal_offset_mm",
+        "receiptTopPaddingMm": "receipt_top_padding_mm",
+        "receipt_top_padding_mm": "receipt_top_padding_mm",
     }
 
     for incoming_key, model_col in field_mappings.items():
         if incoming_key in data:
-            setattr(cs, model_col, data[incoming_key])
+            val = data[incoming_key]
+            if model_col == "receipt_printable_width_mm" and val is not None:
+                val = max(58.0, min(78.0, float(val)))
+            elif model_col == "receipt_horizontal_offset_mm" and val is not None:
+                val = max(-6.0, min(6.0, float(val)))
+            elif model_col == "receipt_top_padding_mm" and val is not None:
+                val = max(0.0, min(15.0, float(val)))
+            setattr(cs, model_col, val)
 
     db.commit()
     db.refresh(cs)

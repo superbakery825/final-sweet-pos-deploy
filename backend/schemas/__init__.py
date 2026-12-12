@@ -713,6 +713,9 @@ class CompanySettingBase(BaseModel):
     receipt_footer_note: Optional[str] = "Thanks for shopping with us! Visit again."
     receipt_sms_enabled: Optional[bool] = False
     receipt_sms_template: Optional[str] = "Thanks for shopping with us! Visit again. — {companyName}"
+    receipt_printable_width_mm: Optional[float] = 72.0
+    receipt_horizontal_offset_mm: Optional[float] = 0.0
+    receipt_top_padding_mm: Optional[float] = 0.0
 
 class CompanySettingCreate(CompanySettingBase):
     pass
