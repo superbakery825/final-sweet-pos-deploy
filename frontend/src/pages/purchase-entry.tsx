@@ -811,7 +811,7 @@ export default function PurchaseEntryPage() {
     if (isEditMode) {
       updatePurchaseMutation.mutate({ ...purchaseData, date: purchaseDate, notes: purchaseNotes || null });
     } else {
-      createPurchaseMutation.mutate({ ...purchaseData, notes: purchaseNotes.trim() || null });
+      createPurchaseMutation.mutate({ ...purchaseData, date: purchaseDate, notes: purchaseNotes.trim() || null });
     }
   };
 
