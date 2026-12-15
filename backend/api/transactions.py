@@ -1859,11 +1859,16 @@ def create_purchase(
                     db_item.reorder_level = int(raw_reorder)
                 except (ValueError, TypeError):
                     pass
-            affected_items_by_id[db_item.id] = db_item
+            affected_items_by_id[db_item.id] = (db_item, exp_date)
 
         db.flush()
         for iid in sorted(affected_items_by_id.keys()):
-            sync_item_expiry_from_latest_purchase(db, affected_items_by_id[iid])
+            db_item, exp_date = affected_items_by_id[iid]
+            if purchase.date is None:
+                # Live purchase entry is always authoritative (avoids UTC vs local timezone skew)
+                db_item.expiry_date = exp_date
+            else:
+                sync_item_expiry_from_latest_purchase(db, db_item)
 
         remaining = net_purch_total - paid_amount
         if vendor:
