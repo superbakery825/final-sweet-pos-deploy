@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { format, startOfMonth } from "date-fns";
-import { ClipboardList, Search, Package, Printer, Share2, Eye, RefreshCw, Save, Trash2, Edit, CheckCircle } from "lucide-react";
+import { ClipboardList, Search, Package, Printer, Share2, Eye, RefreshCw, Save, Trash2, Edit, CheckCircle, Building2, MapPin, Phone, Hash } from "lucide-react";
 import { toast } from "@/hooks/use-toast";
 
 interface OrderSheetRow {
@@ -78,8 +78,22 @@ export default function OrderSheetPage() {
   const [orderNotes, setOrderNotes] = useState("");
   const [pdfOpen, setPdfOpen] = useState(false);
   const [previewTitle, setPreviewTitle] = useState("Order Preview");
+  const [previewReceiptNo, setPreviewReceiptNo] = useState("");
   const [previewItems, setPreviewItems] = useState<Array<{ sr: number; itemId: number; itemName: string; requiredQty: number; primaryUnit: string }>>([]);
   const printFrameRef = useRef<HTMLIFrameElement>(null);
+
+  const { data: companySettings } = useQuery<any>({
+    queryKey: ["/api/settings/company"],
+  });
+
+  const companyName = companySettings?.companyName || companySettings?.company_name || "";
+  const companyAddress = companySettings?.address || "";
+  const companyPhone = [
+    companySettings?.phone1 || companySettings?.phone_1,
+    companySettings?.phone2 || companySettings?.phone_2,
+  ]
+    .filter(Boolean)
+    .join(" / ");
 
   const queryParams = `?startDate=${startDate}&endDate=${endDate}`;
 
@@ -92,6 +106,14 @@ export default function OrderSheetPage() {
     queryKey: ["/api/order-sheets"],
     queryFn: () => fetch("/api/order-sheets").then(async (r) => { if (!r.ok) return []; return r.json(); }),
   });
+
+  const currentReceiptNo = useMemo(() => {
+    if (editingSavedOrderId) {
+      const found = savedOrders.find((o) => o.id === editingSavedOrderId);
+      return found?.orderNumber || found?.order_number || `ORD-${String(editingSavedOrderId).padStart(4, "0")}`;
+    }
+    return "Draft";
+  }, [editingSavedOrderId, savedOrders]);
 
   const handleRefresh = async () => {
     setRequiredMap({});
@@ -224,13 +246,16 @@ export default function OrderSheetPage() {
   };
 
   const handleViewCurrentOrder = () => {
-    setPreviewTitle(editingSavedOrderId ? `Order Preview (Editing #${editingSavedOrderId})` : "Order Preview");
+    setPreviewTitle(editingSavedOrderId ? `Order Sheet (${currentReceiptNo})` : "Order Sheet");
+    setPreviewReceiptNo(currentReceiptNo);
     setPreviewItems(currentOrderedItems);
     setPdfOpen(true);
   };
 
   const handleViewSavedOrder = (order: SavedOrderSheet) => {
-    setPreviewTitle(`Order Preview - ${order.orderNumber || `ORD-${order.id}`}`);
+    const receiptNo = order.orderNumber || order.order_number || `ORD-${String(order.id).padStart(4, "0")}`;
+    setPreviewTitle(`Order Sheet - ${receiptNo}`);
+    setPreviewReceiptNo(receiptNo);
     const items = (order.items || []).map((it, idx) => ({
       sr: idx + 1,
       itemId: it.itemId || (it as any).item_id,
@@ -252,22 +277,36 @@ export default function OrderSheetPage() {
 
   const handleWhatsApp = () => {
     if (previewItems.length === 0) return;
+    const headerParts: string[] = [];
+    if (companyName) headerParts.push(`*${companyName}*`);
+    if (companyAddress) headerParts.push(companyAddress);
+    if (companyPhone) headerParts.push(`Phone: ${companyPhone}`);
+    headerParts.push(`*${previewTitle}*`);
+    if (previewReceiptNo) headerParts.push(`Receipt No: ${previewReceiptNo}`);
+    headerParts.push(`Date: ${format(new Date(), "dd/MM/yyyy")}`);
     const lines = previewItems.map(
       (it) => `${it.sr}. ${it.itemName} = ${it.requiredQty} ${it.primaryUnit}`
     );
-    const text = `*${previewTitle}* \nDate: ${format(new Date(), "dd/MM/yyyy")}\n\n${lines.join("\n")}`;
+    const text = `${headerParts.join("\n")}\n\n${lines.join("\n")}`;
     const url = `https://wa.me/?text=${encodeURIComponent(text)}`;
     window.open(url, "_blank");
   };
 
   // Build PDF HTML for iframe
   const pdfHtml = useMemo(() => {
+    const esc = (s: string) =>
+      String(s || "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+
     const rows = previewItems.map((it) => `
       <tr>
         <td style="text-align:center;padding:6px;border:1px solid #ddd;">${it.sr}</td>
-        <td style="padding:6px;border:1px solid #ddd;font-weight:500;">${it.itemName}</td>
+        <td style="padding:6px;border:1px solid #ddd;font-weight:500;">${esc(it.itemName)}</td>
         <td style="text-align:center;padding:6px;border:1px solid #ddd;font-weight:bold;color:#1e40af;">
-          ${it.requiredQty} ${it.primaryUnit}
+          ${it.requiredQty} ${esc(it.primaryUnit)}
         </td>
       </tr>
     `).join("");
@@ -276,12 +315,15 @@ export default function OrderSheetPage() {
 <html>
 <head>
   <meta charset="utf-8">
-  <title>${previewTitle}</title>
+  <title>${esc(previewTitle)}</title>
   <style>
     body { font-family: sans-serif; margin: 20px; color: #111; }
     .header { text-align: center; border-bottom: 2px solid #333; padding-bottom: 12px; margin-bottom: 16px; }
-    .header h1 { margin: 0 0 4px; font-size: 20px; font-weight: bold; }
+    .header .company-name { margin: 0 0 4px; font-size: 22px; font-weight: bold; }
+    .header .company-meta { margin: 2px 0; font-size: 12px; color: #444; }
+    .header h2 { margin: 8px 0 4px; font-size: 16px; font-weight: bold; }
     .header p { margin: 2px 0; font-size: 12px; color: #555; }
+    .receipt-no { font-weight: bold; color: #111; }
     table { width: 100%; border-collapse: collapse; font-size: 13px; }
     th { background: #f3f4f6; padding: 8px; border: 1px solid #ddd; text-align: left; font-size: 12px; }
     .footer { text-align: center; margin-top: 24px; font-size: 11px; color: #888; border-top: 1px solid #eee; padding-top: 8px; }
@@ -293,8 +335,12 @@ export default function OrderSheetPage() {
 </head>
 <body>
   <div class="header">
-    <h1>${previewTitle}</h1>
-    <p>Period: ${startDate} to ${endDate} | Generated: ${format(new Date(), "dd/MM/yyyy hh:mm a")}</p>
+    ${companyName ? `<div class="company-name">${esc(companyName)}</div>` : ""}
+    ${companyAddress ? `<div class="company-meta">${esc(companyAddress)}</div>` : ""}
+    ${companyPhone ? `<div class="company-meta">Phone: ${esc(companyPhone)}</div>` : ""}
+    <h2>${esc(previewTitle)}</h2>
+    ${previewReceiptNo ? `<p class="receipt-no">Receipt No: ${esc(previewReceiptNo)}</p>` : ""}
+    <p>Period: ${esc(startDate)} to ${esc(endDate)} | Generated: ${format(new Date(), "dd/MM/yyyy hh:mm a")}</p>
     <p>Total Items: ${previewItems.length}</p>
   </div>
   <table>
@@ -314,7 +360,7 @@ export default function OrderSheetPage() {
   </div>
 </body>
 </html>`;
-  }, [previewItems, previewTitle, startDate, endDate]);
+  }, [previewItems, previewTitle, previewReceiptNo, companyName, companyAddress, companyPhone, startDate, endDate]);
 
   return (
     <div className="p-6 space-y-6">
@@ -366,6 +412,41 @@ export default function OrderSheetPage() {
           </Button>
         </div>
       </div>
+
+      {/* Company Info & Receipt No. Banner */}
+      <Card className="bg-muted/30">
+        <CardContent className="p-4 flex flex-col md:flex-row md:items-center md:justify-between gap-3">
+          <div className="space-y-1">
+            {companyName && (
+              <div className="flex items-center gap-2 font-semibold text-base">
+                <Building2 className="h-4 w-4 text-primary shrink-0" />
+                <span>{companyName}</span>
+              </div>
+            )}
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
+              {companyAddress && (
+                <span className="flex items-center gap-1">
+                  <MapPin className="h-3.5 w-3.5 shrink-0" />
+                  {companyAddress}
+                </span>
+              )}
+              {companyPhone && (
+                <span className="flex items-center gap-1">
+                  <Phone className="h-3.5 w-3.5 shrink-0" />
+                  {companyPhone}
+                </span>
+              )}
+            </div>
+          </div>
+          <div className="flex items-center gap-2 text-sm font-medium bg-background border rounded-md px-3 py-1.5 self-start md:self-center">
+            <Hash className="h-4 w-4 text-primary shrink-0" />
+            <span className="text-muted-foreground">Receipt No:</span>
+            <span className="font-mono font-semibold text-primary" data-testid="order-sheet-receipt-no">
+              {currentReceiptNo}
+            </span>
+          </div>
+        </CardContent>
+      </Card>
 
       {editingSavedOrderId && (
         <div className="bg-amber-50 border border-amber-300 rounded-md p-3 flex items-center justify-between">
