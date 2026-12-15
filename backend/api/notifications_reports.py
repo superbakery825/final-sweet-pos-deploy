@@ -1885,7 +1885,7 @@ def get_manufacturer_sales_analysis(
         if not s or not s.date:
             continue
 
-        s_date = s.date
+        s_date = s.date.replace(tzinfo=None) if getattr(s.date, "tzinfo", None) else s.date
         if s_dt and s_date < s_dt:
             continue
         if e_dt and s_date > e_dt:
@@ -1953,7 +1953,7 @@ def get_manufacturer_sales_analysis(
         if not sr or not sr.date:
             continue
 
-        sr_date = sr.date
+        sr_date = sr.date.replace(tzinfo=None) if getattr(sr.date, "tzinfo", None) else sr.date
         if s_dt and sr_date < s_dt:
             continue
         if e_dt and sr_date > e_dt:
