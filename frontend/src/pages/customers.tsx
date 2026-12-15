@@ -326,7 +326,7 @@ export default function CustomersPage() {
       bodyStyles: { fontSize: 9 },
       columnStyles: { 4: { halign: "right" }, 5: { halign: "right" }, 6: { halign: "right" }, 7: { halign: "right" } },
       foot: [["", "", "", "Closing Balance", "", "", "", `Rs. ${Number(statementData.closingBalance).toFixed(2)}`]],
-      footStyles: { fillColor: [240, 240, 240], fontStyle: "bold", fontSize: 10 },
+      footStyles: { fillColor: [240, 240, 240], textColor: [17, 24, 39], fontStyle: "bold", fontSize: 10 },
     });
 
     doc.save(`Statement_${customer.name.replace(/\s+/g, "_")}_${stmtStart}.pdf`);
