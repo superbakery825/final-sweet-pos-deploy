@@ -1811,6 +1811,7 @@ def create_purchase(
 
         # Sort purchase line items deterministically by item_id (PERF-02)
         sorted_pitems = sorted(purchase.items, key=lambda x: x.item_id)
+        affected_items_by_id = {}
         for pi in sorted_pitems:
             db_item = db.query(models.Item).filter(models.Item.id == pi.item_id, models.Item.is_active == True).with_for_update().first()
             if not db_item:
@@ -1858,8 +1859,11 @@ def create_purchase(
                     db_item.reorder_level = int(raw_reorder)
                 except (ValueError, TypeError):
                     pass
-            if exp_date is not None:
-                db_item.expiry_date = exp_date
+            affected_items_by_id[db_item.id] = db_item
+
+        db.flush()
+        for iid in sorted(affected_items_by_id.keys()):
+            sync_item_expiry_from_latest_purchase(db, affected_items_by_id[iid])
 
         remaining = net_purch_total - paid_amount
         if vendor:
@@ -1919,6 +1923,18 @@ def create_purchase(
         logger.error(f"Failed to create purchase due to unexpected error: {str(e)}", exc_info=True)
         raise HTTPException(status_code=500, detail=f"Failed to process purchase transaction: {str(e)}")
 
+def sync_item_expiry_from_latest_purchase(db: Session, item: models.Item) -> None:
+    """Recalculate an item's expiry_date from its latest valid purchase entry."""
+    latest_pi = (
+        db.query(models.PurchaseItem)
+        .join(models.Purchase, models.PurchaseItem.purchase_id == models.Purchase.id)
+        .filter(models.PurchaseItem.item_id == item.id)
+        .order_by(models.Purchase.date.desc(), models.Purchase.id.desc(), models.PurchaseItem.id.desc())
+        .first()
+    )
+    item.expiry_date = latest_pi.expiry_date if latest_pi is not None else None
+
+
 @router.patch("/purchases/{purchase_id}", dependencies=[Depends(require_admin)])
 @router.put("/purchases/{purchase_id}", dependencies=[Depends(require_admin)])
 def update_purchase(purchase_id: int, data: Dict[str, Any], db: Session = Depends(get_db)):
@@ -1946,6 +1962,7 @@ def update_purchase(purchase_id: int, data: Dict[str, Any], db: Session = Depend
 
         # Revert old items stock (sorted to prevent deadlocks)
         sorted_old_pitems = sorted(db_purchase.items, key=lambda x: x.item_id)
+        affected_item_ids = {old_item.item_id for old_item in sorted_old_pitems}
         for old_item in sorted_old_pitems:
             it = db.query(models.Item).filter(models.Item.id == old_item.item_id).with_for_update().first()
             if it:
@@ -2043,8 +2060,7 @@ def update_purchase(purchase_id: int, data: Dict[str, Any], db: Session = Depend
                     exp_date = datetime.strptime(str(raw_exp)[:10], "%Y-%m-%d").date()
                 except Exception:
                     exp_date = None
-            if exp_date is not None:
-                db_item.expiry_date = exp_date
+            affected_item_ids.add(item_id)
 
             db_pi = models.PurchaseItem(
                 purchase=db_purchase,
@@ -2094,7 +2110,6 @@ def update_purchase(purchase_id: int, data: Dict[str, Any], db: Session = Depend
             try:
                 date_val = data.get("date")
                 if isinstance(date_val, str):
-                    from datetime import datetime
                     clean_date_str = date_val.replace("Z", "+00:00")
                     db_purchase.date = datetime.fromisoformat(clean_date_str)
                 elif hasattr(date_val, "isoformat"):
@@ -2155,6 +2170,13 @@ def update_purchase(purchase_id: int, data: Dict[str, Any], db: Session = Depend
                 vendor_id=db_purchase.vendor_id
             )
             db.add(ft)
+
+        # Recalculate expiry_date for all affected items based on their latest valid purchase
+        db.flush()
+        for iid in sorted(affected_item_ids):
+            affected_item = db.query(models.Item).filter(models.Item.id == iid).with_for_update().first()
+            if affected_item:
+                sync_item_expiry_from_latest_purchase(db, affected_item)
 
         db.commit()
         db.refresh(db_purchase)
@@ -2227,6 +2249,7 @@ def delete_purchase(purchase_id: int, request: Request = None, db: Session = Dep
             db.delete(db_ret)
 
         # 2. Revert item stock (deduct what was added, sorted to prevent deadlocks)
+        affected_item_ids = {old_item.item_id for old_item in db_purchase.items}
         for old_item in sorted(db_purchase.items, key=lambda x: x.item_id):
             it = db.query(models.Item).filter(models.Item.id == old_item.item_id).with_for_update().first()
             if it:
@@ -2256,6 +2279,12 @@ def delete_purchase(purchase_id: int, request: Request = None, db: Session = Dep
         db.query(models.PurchaseItem).filter(models.PurchaseItem.purchase_id == purchase_id).delete()
         db.delete(db_purchase)
         db.flush()
+
+        # Recalculate expiry_date for affected items from their previous valid purchase entry
+        for iid in sorted(affected_item_ids):
+            affected_item = db.query(models.Item).filter(models.Item.id == iid).with_for_update().first()
+            if affected_item:
+                sync_item_expiry_from_latest_purchase(db, affected_item)
 
         # 5. Recompute exact vendor / customer pending balances from remaining records + opening_balance
         for vid in affected_vendor_ids:

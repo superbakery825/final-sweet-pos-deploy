@@ -128,6 +128,7 @@ export default function Dashboard({ editSaleIdOverride = null, editReturnIdOverr
   const [showBuyPrice, setShowBuyPrice] = useState(false);
   const [receiptNumber, setReceiptNumber] = useState("");
   const [previewReceipt, setPreviewReceipt] = useState<ReceiptData | null>(null);
+  const navigateToHistoryAfterReceiptRef = useRef(false);
   const [activePartyIndex, setActivePartyIndex] = useState(0);
   const [activeItemIndex, setActiveItemIndex] = useState(0);
   const partyDropdownRef = useRef<HTMLDivElement>(null);
@@ -450,19 +451,29 @@ export default function Dashboard({ editSaleIdOverride = null, editReturnIdOverr
         if (!response.ok) throw new Error(extractErrorMessage(body, "Failed to update sale"));
         return body;
       }),
-    onSuccess: () => {
+    onSuccess: (updatedSale: any) => {
+      queryClient.invalidateQueries({ queryKey: ["/api/sales/paginated"] });
       queryClient.invalidateQueries({ queryKey: [api.sales.list.path] });
       queryClient.invalidateQueries({ queryKey: [api.customers.list.path] });
       queryClient.invalidateQueries({ queryKey: [api.vendors.list.path] });
       queryClient.invalidateQueries({ queryKey: [api.items.list.path] });
+      queryClient.invalidateQueries({ queryKey: ["/api/items/paginated"] });
       queryClient.invalidateQueries({ queryKey: [api.bankAccounts.list.path] });
-      queryClient.invalidateQueries({ queryKey: [api.vendors.list.path] });
-      queryClient.invalidateQueries({ queryKey: [api.items.list.path] });
-      queryClient.invalidateQueries({ queryKey: [api.bankAccounts.list.path] });
-      alert("Sale updated successfully!");
-      navigate("/sale-history");
+      queryClient.invalidateQueries({ queryKey: ["/api/cash-balance"] });
+      if (receiptDataRef.current) {
+        const originalId = updatedSale?.id ?? (editSaleId ? Number(editSaleId) : undefined);
+        navigateToHistoryAfterReceiptRef.current = true;
+        setPreviewReceipt(buildSaleReceipt(originalId));
+        receiptDataRef.current = null;
+      } else {
+        navigate("/sale-history");
+      }
     },
-    onError: (error: Error) => alert(error.message),
+    onError: (error: Error) => {
+      receiptDataRef.current = null;
+      navigateToHistoryAfterReceiptRef.current = false;
+      alert(error.message);
+    },
   });
 
   const clearActiveSale = () => {
@@ -1877,7 +1888,16 @@ export default function Dashboard({ editSaleIdOverride = null, editReturnIdOverr
           }
         }}
       />
-      <ReceiptPreview data={previewReceipt} onClose={() => setPreviewReceipt(null)} />
+      <ReceiptPreview
+        data={previewReceipt}
+        onClose={() => {
+          setPreviewReceipt(null);
+          if (navigateToHistoryAfterReceiptRef.current) {
+            navigateToHistoryAfterReceiptRef.current = false;
+            navigate("/sale-history");
+          }
+        }}
+      />
     </div>
   );
 }

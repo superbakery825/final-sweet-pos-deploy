@@ -257,7 +257,7 @@ export default function SaleHistoryPage() {
     mutationFn: async (data: any) => {
       return apiRequest("PUT", `/api/sales/${data.id}`, data);
     },
-    onSuccess: (_data, variables) => {
+    onSuccess: (updatedSale: any, variables) => {
       if (variables?.id != null) {
         invalidateSaleDetailCache(`sale-${variables.id}`);
       }
@@ -270,6 +270,9 @@ export default function SaleHistoryPage() {
       setEditingSaleId(null);
       setEditingIsReturn(false);
       toast({ title: "Sale updated successfully" });
+      if (updatedSale && updatedSale.id) {
+        setPreviewReceipt(buildReceipt(updatedSale));
+      }
     },
     onError: () => {
       toast({ title: "Failed to update sale", variant: "destructive" });

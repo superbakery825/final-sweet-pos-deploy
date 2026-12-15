@@ -65,18 +65,15 @@ def get_expiry_alerts(db: Session = Depends(get_db)):
     cutoff_date = datetime.now().date() + timedelta(days=30)
     today = datetime.now().date()
 
-    # 1. Check items table
+    # Check active items table (authoritative current expiry_date)
     items = db.query(models.Item).filter(
         models.Item.is_active == True,
         models.Item.expiry_date.isnot(None),
         models.Item.expiry_date <= cutoff_date
     ).order_by(models.Item.expiry_date.asc()).all()
 
-    seen_item_ids = set()
     result = []
-
     for it in items:
-        seen_item_ids.add(it.id)
         days_left = (it.expiry_date - today).days
         result.append({
             "id": it.id,
@@ -100,49 +97,6 @@ def get_expiry_alerts(db: Session = Depends(get_db)):
             "isExpired": days_left < 0,
             "is_expired": days_left < 0
         })
-
-    # 2. Check PurchaseItem for any other batches of items not yet included
-    from sqlalchemy.orm import joinedload
-    p_items = (
-        db.query(models.PurchaseItem)
-        .options(joinedload(models.PurchaseItem.item))
-        .join(models.Item, models.PurchaseItem.item_id == models.Item.id)
-        .filter(
-            models.Item.is_active == True,
-            models.PurchaseItem.expiry_date.isnot(None),
-            models.PurchaseItem.expiry_date <= cutoff_date
-        )
-        .order_by(models.PurchaseItem.expiry_date.asc())
-        .all()
-    )
-
-    for pi in p_items:
-        it = pi.item
-        if it and it.id not in seen_item_ids:
-            seen_item_ids.add(it.id)
-            days_left = (pi.expiry_date - today).days
-            result.append({
-                "id": pi.id,
-                "itemId": it.id,
-                "item_id": it.id,
-                "name": it.name,
-                "itemName": it.name,
-                "item_name": it.name,
-                "nameUrdu": it.name_urdu,
-                "name_urdu": it.name_urdu,
-                "stock": float(it.stock),
-                "quantity": float(pi.quantity),
-                "expiryDate": pi.expiry_date.isoformat(),
-                "expiry_date": pi.expiry_date.isoformat(),
-                "primaryUnit": it.primary_unit or "unit",
-                "primary_unit": it.primary_unit or "unit",
-                "secondaryUnit": it.secondary_unit or "piece",
-                "secondary_unit": it.secondary_unit or "piece",
-                "daysLeft": days_left,
-                "days_left": days_left,
-                "isExpired": days_left < 0,
-                "is_expired": days_left < 0
-            })
 
     return result
 

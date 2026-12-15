@@ -217,6 +217,8 @@ export default function PurchaseHistoryPage() {
       queryClient.invalidateQueries({ queryKey: ["/api/customers/paginated"] });
       queryClient.invalidateQueries({ queryKey: [api.items.list.path] });
       queryClient.invalidateQueries({ queryKey: ["/api/items/paginated"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/notifications/expiry-alerts"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/notifications/reorder-alerts"] });
       queryClient.invalidateQueries({ queryKey: [api.bankAccounts.list.path] });
       queryClient.invalidateQueries({ queryKey: ["/api/cash-balance"] });
       queryClient.invalidateQueries({ queryKey: ["/api/finance/statement"] });
@@ -233,7 +235,7 @@ export default function PurchaseHistoryPage() {
     mutationFn: async (data: { id: number; data: any }) => {
       return apiRequest("PATCH", `/api/purchases/${data.id}`, data.data);
     },
-    onSuccess: (_data, variables) => {
+    onSuccess: (updatedPurchase: any, variables) => {
       if (variables?.id != null) {
         invalidatePurchaseDetailCache(`purchase-${variables.id}`);
       }
@@ -242,12 +244,18 @@ export default function PurchaseHistoryPage() {
       queryClient.invalidateQueries({ queryKey: [api.vendors.list.path] });
       queryClient.invalidateQueries({ queryKey: [api.customers.list.path] });
       queryClient.invalidateQueries({ queryKey: [api.items.list.path] });
+      queryClient.invalidateQueries({ queryKey: ["/api/items/paginated"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/notifications/expiry-alerts"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/notifications/reorder-alerts"] });
       queryClient.invalidateQueries({ queryKey: [api.bankAccounts.list.path] });
       queryClient.invalidateQueries({ queryKey: ["/api/cash-balance"] });
       queryClient.invalidateQueries({ queryKey: ["/api/finance/statement"] });
       setEditingPurchase(null);
       setEditBill(null);
       toast({ title: "Purchase updated successfully" });
+      if (updatedPurchase && updatedPurchase.id) {
+        setPreviewReceipt(buildPurchaseReceipt(updatedPurchase));
+      }
     },
     onError: () => {
       toast({ title: "Failed to update purchase", variant: "destructive" });

@@ -155,6 +155,7 @@ export default function PurchaseEntryPage() {
   const [showHeldPurchases, setShowHeldPurchases] = useState(false);
   const [retrievingHeldPurchaseId, setRetrievingHeldPurchaseId] = useState<number | null>(null);
   const [previewReceipt, setPreviewReceipt] = useState<ReceiptData | null>(null);
+  const navigateToHistoryAfterReceiptRef = useRef(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
 
   const primaryQtyRef = useRef<HTMLInputElement>(null);
@@ -454,7 +455,11 @@ export default function PurchaseEntryPage() {
         purchaseReceiptRef.current = null;
       }
       queryClient.invalidateQueries({ queryKey: [api.purchases.list.path] });
+      queryClient.invalidateQueries({ queryKey: ["/api/purchases/paginated"] });
       queryClient.invalidateQueries({ queryKey: [api.items.list.path] });
+      queryClient.invalidateQueries({ queryKey: ["/api/items/paginated"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/notifications/expiry-alerts"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/notifications/reorder-alerts"] });
       queryClient.invalidateQueries({ queryKey: [api.vendors.list.path] });
       queryClient.invalidateQueries({ queryKey: [api.customers.list.path] });
       queryClient.invalidateQueries({ queryKey: [api.bankAccounts.list.path] });
@@ -528,17 +533,31 @@ export default function PurchaseEntryPage() {
         if (!response.ok) throw new Error(extractErrorMessage(body, "Failed to update purchase"));
         return body;
       }),
-    onSuccess: () => {
+    onSuccess: (updatedPurchase: any) => {
       queryClient.invalidateQueries({ queryKey: [api.purchases.list.path] });
+      queryClient.invalidateQueries({ queryKey: ["/api/purchases/paginated"] });
       queryClient.invalidateQueries({ queryKey: [api.items.list.path] });
+      queryClient.invalidateQueries({ queryKey: ["/api/items/paginated"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/notifications/expiry-alerts"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/notifications/reorder-alerts"] });
       queryClient.invalidateQueries({ queryKey: [api.vendors.list.path] });
       queryClient.invalidateQueries({ queryKey: [api.customers.list.path] });
       queryClient.invalidateQueries({ queryKey: [api.bankAccounts.list.path] });
       queryClient.invalidateQueries({ queryKey: ["/api/cash-balance"] });
-      alert("Purchase updated successfully!");
-      navigate("/purchase-history");
+      if (purchaseReceiptRef.current) {
+        const originalId = updatedPurchase?.id ?? (editPurchaseId ? Number(editPurchaseId) : undefined);
+        navigateToHistoryAfterReceiptRef.current = true;
+        setPreviewReceipt(buildPurchaseReceipt(originalId));
+        purchaseReceiptRef.current = null;
+      } else {
+        navigate("/purchase-history");
+      }
     },
-    onError: (error: Error) => alert(error.message),
+    onError: (error: Error) => {
+      purchaseReceiptRef.current = null;
+      navigateToHistoryAfterReceiptRef.current = false;
+      alert(error.message);
+    },
   });
 
   const r2 = (n: number) => Math.round(n * 100) / 100;
@@ -1816,7 +1835,16 @@ export default function PurchaseEntryPage() {
           )}
         </DialogContent>
       </Dialog>
-      <ReceiptPreview data={previewReceipt} onClose={() => setPreviewReceipt(null)} />
+      <ReceiptPreview
+        data={previewReceipt}
+        onClose={() => {
+          setPreviewReceipt(null);
+          if (navigateToHistoryAfterReceiptRef.current) {
+            navigateToHistoryAfterReceiptRef.current = false;
+            navigate("/purchase-history");
+          }
+        }}
+      />
     </div>
   );
 }
