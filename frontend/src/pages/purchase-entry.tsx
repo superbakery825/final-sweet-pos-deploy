@@ -990,42 +990,34 @@ export default function PurchaseEntryPage() {
 
       const finalY = (doc as any).lastAutoTable?.finalY || 60;
       const prevBal = Number(data.vendor?.pendingBalance) || 0;
-      const disc = data.discount || 0;
-      const netPurch = Math.max(0, data.total - disc);
-      const totalPaid = data.cashPaid + data.bankPaid;
-      const grandTotal = prevBal + netPurch;
-      const remainingAfterCash = grandTotal - data.cashPaid;
-      const finalRemaining = grandTotal - totalPaid;
+      const disc = Number(data.discount) || 0;
+      const netPurch = Math.max(0, Number(data.total || 0) - disc);
+      const totalPaid = (Number(data.cashPaid) || 0) + (Number(data.bankPaid) || 0);
+      const currentBal = netPurch - totalPaid;
+      const finalRemaining = prevBal + netPurch - totalPaid;
+      const totalItemsCount = data.items.length;
+      const totalQtySum = data.items.reduce((sum, item) => sum + Number(item.totalQuantity || 0), 0);
 
-      let yPos = finalY + 10;
-      doc.setFontSize(10);
-      doc.setFont("helvetica", "normal");
-      doc.text(`Previous Balance: Rs. ${prevBal.toFixed(2)}`, pageWidth - 14, yPos, { align: "right" });
-      yPos += 6;
-      doc.text(`Current Purchase: Rs. ${data.total.toFixed(2)}`, pageWidth - 14, yPos, { align: "right" });
-      yPos += 6;
-      if (disc > 0) {
-        doc.text(`Discount: Rs. ${disc.toFixed(2)}`, pageWidth - 14, yPos, { align: "right" });
-        yPos += 6;
-        doc.text(`Net Purchase: Rs. ${netPurch.toFixed(2)}`, pageWidth - 14, yPos, { align: "right" });
-        yPos += 6;
-      }
-      doc.setFont("helvetica", "bold");
-      doc.text(`Grand Total: Rs. ${grandTotal.toFixed(2)}`, pageWidth - 14, yPos, { align: "right" });
-      yPos += 8;
-      doc.setFont("helvetica", "normal");
-      doc.text(`Cash Paid: Rs. ${data.cashPaid.toFixed(2)}`, pageWidth - 14, yPos, { align: "right" });
-      yPos += 6;
-      doc.text(`Remaining After Cash: Rs. ${remainingAfterCash.toFixed(2)}`, pageWidth - 14, yPos, { align: "right" });
-      yPos += 8;
-      if (data.bankPaid > 0) {
-        doc.text(`Bank Transfer (${data.bankName || "Bank"}): Rs. ${data.bankPaid.toFixed(2)}`, pageWidth - 14, yPos, { align: "right" });
-        yPos += 6;
-      }
-      doc.setFont("helvetica", "bold");
-      doc.text(`Final Balance: Rs. ${finalRemaining.toFixed(2)}`, pageWidth - 14, yPos, { align: "right" });
-      yPos += 8;
-      doc.setFont("helvetica", "normal");
+      let yPos = finalY + 8;
+      autoTable(doc, {
+        startY: yPos,
+        body: [
+          [`Total Items: ${totalItemsCount}`, `Total Bill: ${Number(data.total || 0).toFixed(2)}`],
+          [`Total Qty: ${totalQtySum.toFixed(3)}`, `Less: ${disc.toFixed(2)}`],
+          [`Previous Balance: ${prevBal.toFixed(2)}`, `Current Bill: ${netPurch.toFixed(2)}`],
+          [`Total Balance: ${finalRemaining.toFixed(2)}`, `Received: ${totalPaid.toFixed(2)}`],
+          ["", `Current Balance: ${currentBal.toFixed(2)}`],
+        ],
+        theme: "plain",
+        styles: { font: "times", fontSize: 10, cellPadding: 1.5 },
+        columnStyles: {
+          0: { halign: "left" },
+          1: { halign: "right" },
+        },
+        margin: { left: 14, right: 14 },
+      });
+      yPos = ((doc as any).lastAutoTable?.finalY || yPos) + 8;
+      doc.setFont("times", "normal");
       doc.setFontSize(8);
       doc.text("Software by NORAIZ ph:0304-7991150", pageWidth / 2, yPos, { align: "center" });
 
@@ -1832,21 +1824,26 @@ export default function PurchaseEntryPage() {
                 const netTotal = Math.max(0, r2(totalAmount - discountNum));
                 const cashPaidNum = parseFloat(cashPaid) || 0;
                 const bankPaidNum = parseFloat(bankPaid) || 0;
-                const grandTotal = r2(prevBal + netTotal);
-                const remainingAfterCash = grandTotal - cashPaidNum;
-                const finalRemaining = grandTotal - cashPaidNum - bankPaidNum;
-                const selectedBank = bankAccounts.find((b: any) => b.id === selectedBankId);
+                const totalPaid = r2(cashPaidNum + bankPaidNum);
+                const currentBalance = r2(netTotal - totalPaid);
+                const finalRemaining = r2(prevBal + netTotal - totalPaid);
+                const totalQtySum = purchaseCart.reduce((sum, item) => sum + Number(item.totalQuantity || 0), 0);
                 return (
-                  <div className="text-right space-y-1 border-t pt-3">
-                    <div className="text-sm">Previous Balance: Rs. {prevBal.toFixed(2)}</div>
-                    <div className="text-sm">Current Purchase: Rs. {totalAmount.toFixed(2)}</div>
-                    {discountNum > 0 && <div className="text-sm text-muted-foreground">Discount: Rs. {discountNum.toFixed(2)}</div>}
-                    {discountNum > 0 && <div className="text-sm font-medium">Net Purchase: Rs. {netTotal.toFixed(2)}</div>}
-                    <div className="text-lg font-bold">Grand Total: Rs. {grandTotal.toFixed(2)}</div>
-                    <div className="text-sm">Cash Paid: Rs. {cashPaidNum.toFixed(2)}</div>
-                    <div className="text-sm">Remaining After Cash: Rs. {remainingAfterCash.toFixed(2)}</div>
-                    {bankPaidNum > 0 && <div className="text-sm">Bank Transfer ({selectedBank?.bankName || "Bank"}): Rs. {bankPaidNum.toFixed(2)}</div>}
-                    <div className="text-lg font-bold text-destructive">Final Balance: Rs. {finalRemaining.toFixed(2)}</div>
+                  <div className="grid grid-cols-2 gap-x-6 gap-y-1 border-t pt-3 text-sm">
+                    <div className="space-y-1">
+                      <div className="flex justify-between"><span>Total Items:</span><span className="font-mono">{purchaseCart.length}</span></div>
+                      <div className="flex justify-between"><span>Total Qty:</span><span className="font-mono">{totalQtySum.toFixed(3)}</span></div>
+                      <div className="my-1 border-t" />
+                      <div className="flex justify-between font-bold"><span>Previous Balance:</span><span className="font-mono">{prevBal.toFixed(2)}</span></div>
+                      <div className="flex justify-between font-bold text-destructive"><span>Total Balance:</span><span className="font-mono">{finalRemaining.toFixed(2)}</span></div>
+                    </div>
+                    <div className="space-y-1">
+                      <div className="flex justify-between"><span>Total Bill:</span><span className="font-mono">{totalAmount.toFixed(2)}</span></div>
+                      <div className="flex justify-between"><span>Less:</span><span className="font-mono">{discountNum.toFixed(2)}</span></div>
+                      <div className="flex justify-between font-bold"><span>Current Bill:</span><span className="font-mono">{netTotal.toFixed(2)}</span></div>
+                      <div className="flex justify-between"><span>Received:</span><span className="font-mono">{totalPaid.toFixed(2)}</span></div>
+                      <div className="flex justify-between font-bold"><span>Current Balance:</span><span className="font-mono">{currentBalance.toFixed(2)}</span></div>
+                    </div>
                   </div>
                 );
               })()}

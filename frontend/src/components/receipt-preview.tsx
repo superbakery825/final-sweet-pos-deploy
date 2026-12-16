@@ -4,7 +4,15 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { Button } from "@/components/ui/button";
 import { Download, Printer } from "lucide-react";
 import { format } from "date-fns";
-import { ReceiptData, downloadReceiptPDF, getReceiptSettings, getNormalizedPrintCalibration } from "@/lib/receipt-generator";
+import {
+  ReceiptData,
+  downloadReceiptPDF,
+  getReceiptSettings,
+  getNormalizedPrintCalibration,
+  getStandardizedReceiptSummary,
+  formatSummaryMoney,
+  formatSummaryQty,
+} from "@/lib/receipt-generator";
 
 interface ReceiptPreviewProps {
   data: ReceiptData | null;
@@ -57,7 +65,7 @@ export function ReceiptPreview({ data, onClose, onPrint = () => window.print() }
     receiptSettings: data.receiptSettings || companySettings,
   };
 
-  const totalQty = data.items.reduce((sum, item) => sum + Number(item.quantity || 0), 0);
+  const summary = getStandardizedReceiptSummary(resolvedReceiptData);
   const isFinanceReceipt = data.receiptType === "finance";
   const partyLabel = data.partyLabel || "Customer";
   const receiptSettings = getReceiptSettings(resolvedReceiptData.receiptSettings);
@@ -69,7 +77,6 @@ export function ReceiptPreview({ data, onClose, onPrint = () => window.print() }
   } as CSSProperties;
   const isWalkIn = !data.customerName || data.customerName.toLowerCase() === "walk-in customer" || data.customerName.toLowerCase() === "walk-in" || data.customerName.toLowerCase() === "walk-in vendor";
   const displayName = isWalkIn ? "Walk-in" : data.customerName;
-  const hasAccountLedger = data.hasAccountLedger ?? (!isWalkIn && (Boolean(data.previousBalance && Math.abs(data.previousBalance) > 0.001) || Boolean(data.totalPayable && Math.abs(data.totalPayable - data.balance) > 0.001)));
 
   return (
     <Dialog open={!!data} onOpenChange={(open) => !open && onClose()}>
@@ -160,66 +167,60 @@ export function ReceiptPreview({ data, onClose, onPrint = () => window.print() }
                     ادائیگی کا خلاصہ
                   </div>
                   <div className="space-y-1 px-2 py-2">
-                    <ReceiptRow label="کل واجب الادا رقم:" value={money(data.totalPendingAmount ?? data.previousBalance, 2)} />
-                    <ReceiptRow label="ادا شدہ رقم:" value={money(data.paidAmount ?? data.received, 2)} strong />
-                    <ReceiptRow label="بقایا رقم:" value={money(data.remainingAmount ?? data.balance, 2)} strong />
+                    <ReceiptRow label="کل واجب الادا رقم:" value={formatSummaryMoney(summary.previousBalance)} />
+                    <ReceiptRow label="ادا شدہ رقم:" value={formatSummaryMoney(summary.received)} strong />
+                    <ReceiptRow label="بقایا رقم:" value={formatSummaryMoney(summary.totalBalance)} strong />
                   </div>
                 </section>
               ) : (
-                <>
-                  <table className="receipt-item-table mb-2 w-full table-fixed border-collapse" style={{ fontSize: receiptSettings.receiptBodyFontSize }}>
-                    <thead>
-                      <tr className="bg-black text-white">
-                        <th className="border border-black px-1 py-1 text-right font-semibold" style={{ width: `${receiptSettings.receiptItemNameWidth / 90 * 100}%` }}>آئٹم کا نام</th>
-                        <th className="border border-black px-0.5 py-1 text-center font-semibold" style={{ width: `${receiptSettings.receiptQuantityWidth / 90 * 100}%` }}>تعداد</th>
-                        <th className="border border-black px-0.5 py-1 text-left font-semibold" style={{ width: `${receiptSettings.receiptPriceWidth / 90 * 100}%` }}>قیمت</th>
-                        <th className="border border-black px-0.5 py-1 text-left font-semibold" style={{ width: `${receiptSettings.receiptTotalWidth / 90 * 100}%` }}>کل رقم</th>
+                <table className="receipt-item-table mb-2 w-full table-fixed border-collapse" style={{ fontSize: receiptSettings.receiptBodyFontSize }}>
+                  <thead>
+                    <tr className="bg-black text-white">
+                      <th className="border border-black px-1 py-1 text-right font-semibold" style={{ width: `${receiptSettings.receiptItemNameWidth / 90 * 100}%` }}>آئٹم کا نام</th>
+                      <th className="border border-black px-0.5 py-1 text-center font-semibold" style={{ width: `${receiptSettings.receiptQuantityWidth / 90 * 100}%` }}>تعداد</th>
+                      <th className="border border-black px-0.5 py-1 text-left font-semibold" style={{ width: `${receiptSettings.receiptPriceWidth / 90 * 100}%` }}>قیمت</th>
+                      <th className="border border-black px-0.5 py-1 text-left font-semibold" style={{ width: `${receiptSettings.receiptTotalWidth / 90 * 100}%` }}>کل رقم</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {data.items.map((item, index) => (
+                      <tr key={`${item.name}-${index}`} style={{ height: receiptSettings.receiptRowHeight }} className={item.quantity < 0 ? "text-red-600" : ""}>
+                        <td className="border border-black px-1 py-0.5 align-top text-right break-words font-medium">
+                          {item.nameUrdu ? item.nameUrdu : item.name}
+                        </td>
+                        <td className="border border-black px-0.5 py-0.5 text-center align-top tabular-nums font-mono" dir="ltr">
+                          {quantity(item.quantity)}
+                        </td>
+                        <td className="border border-black px-0.5 py-0.5 text-left align-top tabular-nums font-mono" dir="ltr">
+                          {money(item.rate)}
+                        </td>
+                        <td className="border border-black px-0.5 py-0.5 text-left align-top font-semibold tabular-nums font-mono" dir="ltr">
+                          {money(item.total)}
+                        </td>
                       </tr>
-                    </thead>
-                    <tbody>
-                      {data.items.map((item, index) => (
-                        <tr key={`${item.name}-${index}`} style={{ height: receiptSettings.receiptRowHeight }} className={item.quantity < 0 ? "text-red-600" : ""}>
-                          <td className="border border-black px-1 py-0.5 align-top text-right break-words font-medium">
-                            {item.nameUrdu ? item.nameUrdu : item.name}
-                          </td>
-                          <td className="border border-black px-0.5 py-0.5 text-center align-top tabular-nums font-mono" dir="ltr">
-                            {quantity(item.quantity)}
-                          </td>
-                          <td className="border border-black px-0.5 py-0.5 text-left align-top tabular-nums font-mono" dir="ltr">
-                            {money(item.rate)}
-                          </td>
-                          <td className="border border-black px-0.5 py-0.5 text-left align-top font-semibold tabular-nums font-mono" dir="ltr">
-                            {money(item.total)}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-
-                  <section className="border-t border-black pt-2">
-                    <div className="grid grid-cols-2 gap-x-2 leading-5" style={{ fontSize: receiptSettings.receiptFooterFontSize }}>
-                      <div className="min-w-0">
-                        <ReceiptRow label="کل آئٹمز:" value={String(data.items.length)} />
-                        <ReceiptRow label="کل تعداد:" value={quantity(totalQty)} />
-                        {hasAccountLedger && (
-                          <>
-                            <div className="my-1 border-t border-black" />
-                            <ReceiptRow label="سابقہ بقایا:" value={money(data.previousBalance)} strong />
-                            <ReceiptRow label={data.totalPayable < 0 ? "کسٹمر کریڈٹ:" : "کل بقایا:"} value={money(data.totalPayable)} strong />
-                          </>
-                        )}
-                      </div>
-                      <div className="min-w-0">
-                        <ReceiptRow label="کل بل:" value={money(data.totalAmount)} />
-                        {data.discount > 0 && <ReceiptRow label="رعایت:" value={money(data.discount)} />}
-                        {data.discount > 0 && <ReceiptRow label="خالص بل:" value={money(data.netBill)} strong />}
-                        <ReceiptRow label="وصول شدہ:" value={money(data.received)} />
-                        <ReceiptRow label={hasAccountLedger ? "بل بقایا:" : "بقایا / چینج:"} value={money(data.balance)} strong={!hasAccountLedger} />
-                      </div>
-                    </div>
-                  </section>
-                </>
+                    ))}
+                  </tbody>
+                </table>
               )}
+
+              <section className="border-t border-black pt-2" data-testid="receipt-financial-summary-urdu">
+                <div className="grid grid-cols-2 gap-x-2 leading-5" style={{ fontSize: receiptSettings.receiptFooterFontSize }}>
+                  <div className="min-w-0">
+                    <ReceiptRow label="کل آئٹمز:" value={String(summary.totalItems)} />
+                    <ReceiptRow label="کل تعداد:" value={formatSummaryQty(summary.totalQty)} />
+                    <div className="my-1 border-t border-black" />
+                    <ReceiptRow label="سابقہ بقایا:" value={formatSummaryMoney(summary.previousBalance)} strong />
+                    <ReceiptRow label="کل بقایا:" value={formatSummaryMoney(summary.totalBalance)} strong />
+                  </div>
+                  <div className="min-w-0">
+                    <ReceiptRow label="کل بل:" value={formatSummaryMoney(summary.totalBill)} />
+                    <ReceiptRow label="رعایت:" value={formatSummaryMoney(summary.less)} />
+                    <ReceiptRow label="خالص بل:" value={formatSummaryMoney(summary.currentBill)} strong />
+                    <ReceiptRow label="وصول شدہ:" value={formatSummaryMoney(summary.received)} />
+                    <ReceiptRow label="موجودہ بقایا:" value={formatSummaryMoney(summary.currentBalance)} strong />
+                  </div>
+                </div>
+              </section>
 
               <footer className="mt-4 border-t-2 border-black pt-2 text-center font-semibold" style={{ fontSize: receiptSettings.receiptFooterFontSize }}>
                 <p>تشریف آوری کا شکریہ! دوبارہ تشریف لائیں۔</p>
@@ -275,58 +276,52 @@ export function ReceiptPreview({ data, onClose, onPrint = () => window.print() }
                     Payment Summary
                   </div>
                   <div className="space-y-1 px-2 py-2">
-                    <ReceiptRow label="Total Pending Amount:" value={money(data.totalPendingAmount ?? data.previousBalance, 2)} />
-                    <ReceiptRow label="Paid Amount:" value={money(data.paidAmount ?? data.received, 2)} strong />
-                    <ReceiptRow label="Remaining Amount:" value={money(data.remainingAmount ?? data.balance, 2)} strong />
+                    <ReceiptRow label="Total Pending Amount:" value={formatSummaryMoney(summary.previousBalance)} />
+                    <ReceiptRow label="Paid Amount:" value={formatSummaryMoney(summary.received)} strong />
+                    <ReceiptRow label="Remaining Amount:" value={formatSummaryMoney(summary.totalBalance)} strong />
                   </div>
                 </section>
               ) : (
-                <>
-                  <table className="receipt-item-table mb-2 w-full table-fixed border-collapse" style={{ fontSize: receiptSettings.receiptBodyFontSize }}>
-                    <thead>
-                      <tr className="bg-black text-white">
-                        <th className="border border-black px-0.5 py-1 text-right font-semibold" style={{ width: `${receiptSettings.receiptQuantityWidth / 90 * 100}%` }}>Qty</th>
-                        <th className="border border-black px-1 py-1 text-left font-semibold" style={{ width: `${receiptSettings.receiptItemNameWidth / 90 * 100}%` }}>Item Name</th>
-                        <th className="border border-black px-0.5 py-1 text-right font-semibold" style={{ width: `${receiptSettings.receiptPriceWidth / 90 * 100}%` }}>Price</th>
-                        <th className="border border-black px-0.5 py-1 text-right font-semibold" style={{ width: `${receiptSettings.receiptTotalWidth / 90 * 100}%` }}>Sum</th>
+                <table className="receipt-item-table mb-2 w-full table-fixed border-collapse" style={{ fontSize: receiptSettings.receiptBodyFontSize }}>
+                  <thead>
+                    <tr className="bg-black text-white">
+                      <th className="border border-black px-0.5 py-1 text-right font-semibold" style={{ width: `${receiptSettings.receiptQuantityWidth / 90 * 100}%` }}>Qty</th>
+                      <th className="border border-black px-1 py-1 text-left font-semibold" style={{ width: `${receiptSettings.receiptItemNameWidth / 90 * 100}%` }}>Item Name</th>
+                      <th className="border border-black px-0.5 py-1 text-right font-semibold" style={{ width: `${receiptSettings.receiptPriceWidth / 90 * 100}%` }}>Price</th>
+                      <th className="border border-black px-0.5 py-1 text-right font-semibold" style={{ width: `${receiptSettings.receiptTotalWidth / 90 * 100}%` }}>Sum</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {data.items.map((item, index) => (
+                      <tr key={`${item.name}-${index}`} style={{ height: receiptSettings.receiptRowHeight }} className={item.quantity < 0 ? "text-red-600" : ""}>
+                        <td className="border border-black px-0.5 py-0.5 text-right align-top tabular-nums">{quantity(item.quantity)}</td>
+                        <td className="border border-black px-1 py-0.5 align-top break-words uppercase">{item.name}</td>
+                        <td className="border border-black px-0.5 py-0.5 text-right align-top tabular-nums">{money(item.rate)}</td>
+                        <td className="border border-black px-0.5 py-0.5 text-right align-top font-semibold tabular-nums">{money(item.total)}</td>
                       </tr>
-                    </thead>
-                    <tbody>
-                      {data.items.map((item, index) => (
-                        <tr key={`${item.name}-${index}`} style={{ height: receiptSettings.receiptRowHeight }} className={item.quantity < 0 ? "text-red-600" : ""}>
-                          <td className="border border-black px-0.5 py-0.5 text-right align-top tabular-nums">{quantity(item.quantity)}</td>
-                          <td className="border border-black px-1 py-0.5 align-top break-words uppercase">{item.name}</td>
-                          <td className="border border-black px-0.5 py-0.5 text-right align-top tabular-nums">{money(item.rate)}</td>
-                          <td className="border border-black px-0.5 py-0.5 text-right align-top font-semibold tabular-nums">{money(item.total)}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-
-                  <section className="border-t border-black pt-2">
-                    <div className="grid grid-cols-2 gap-x-2 leading-5" style={{ fontSize: receiptSettings.receiptFooterFontSize }}>
-                      <div className="min-w-0">
-                        <ReceiptRow label="Total Items:" value={String(data.items.length)} />
-                        <ReceiptRow label="Total Qty:" value={quantity(totalQty)} />
-                        {hasAccountLedger && (
-                          <>
-                            <div className="my-1 border-t border-black" />
-                            <ReceiptRow label="Previous Balance:" value={money(data.previousBalance)} strong />
-                            <ReceiptRow label={data.totalPayable < 0 ? "Customer Credit:" : "Total Balance:"} value={money(data.totalPayable)} strong />
-                          </>
-                        )}
-                      </div>
-                      <div className="min-w-0">
-                        <ReceiptRow label="Total Bill:" value={money(data.totalAmount)} />
-                        {data.discount > 0 && <ReceiptRow label="Less:" value={money(data.discount)} />}
-                        {data.discount > 0 && <ReceiptRow label="Current Bill:" value={money(data.netBill)} strong />}
-                        <ReceiptRow label="Received:" value={money(data.received)} />
-                        <ReceiptRow label={hasAccountLedger ? "Current Bill Balance:" : "Balance / Change:"} value={money(data.balance)} strong={!hasAccountLedger} />
-                      </div>
-                    </div>
-                  </section>
-                </>
+                    ))}
+                  </tbody>
+                </table>
               )}
+
+              <section className="border-t border-black pt-2" data-testid="receipt-financial-summary">
+                <div className="grid grid-cols-2 gap-x-2 leading-5" style={{ fontSize: receiptSettings.receiptFooterFontSize }}>
+                  <div className="min-w-0">
+                    <ReceiptRow label="Total Items:" value={String(summary.totalItems)} />
+                    <ReceiptRow label="Total Qty:" value={formatSummaryQty(summary.totalQty)} />
+                    <div className="my-1 border-t border-black" />
+                    <ReceiptRow label="Previous Balance:" value={formatSummaryMoney(summary.previousBalance)} strong />
+                    <ReceiptRow label="Total Balance:" value={formatSummaryMoney(summary.totalBalance)} strong />
+                  </div>
+                  <div className="min-w-0">
+                    <ReceiptRow label="Total Bill:" value={formatSummaryMoney(summary.totalBill)} />
+                    <ReceiptRow label="Less:" value={formatSummaryMoney(summary.less)} />
+                    <ReceiptRow label="Current Bill:" value={formatSummaryMoney(summary.currentBill)} strong />
+                    <ReceiptRow label="Received:" value={formatSummaryMoney(summary.received)} />
+                    <ReceiptRow label="Current Balance:" value={formatSummaryMoney(summary.currentBalance)} strong />
+                  </div>
+                </div>
+              </section>
 
               <footer className="mt-4 border-t-2 border-black pt-2 text-center font-semibold" style={{ fontSize: receiptSettings.receiptFooterFontSize }}>
                 <p>{receiptSettings.receiptFooterNote}</p>

@@ -140,18 +140,72 @@ export const getQtyDisplay = (item: ReceiptItem): string => {
   return `${quantity(item.quantity)} ${item.secondaryUnit}`;
 };
 
-const money = (value: number, precision = 0) => Number(value || 0).toFixed(precision);
+const safeNum = (value: unknown): number => {
+  const n = Number(value);
+  return Number.isFinite(n) ? n : 0;
+};
+
+export interface StandardizedReceiptSummary {
+  totalItems: number;
+  totalQty: number;
+  totalBill: number;
+  less: number;
+  previousBalance: number;
+  currentBill: number;
+  received: number;
+  currentBalance: number;
+  totalBalance: number;
+}
+
+export function getStandardizedReceiptSummary(data: ReceiptData): StandardizedReceiptSummary {
+  const items = Array.isArray(data.items) ? data.items : [];
+  const totalItems = items.length;
+  const totalQty = items.reduce((sum, item) => sum + safeNum(item?.quantity), 0);
+
+  const isFinance = data.receiptType === "finance";
+  const totalBill = isFinance ? 0 : safeNum(data.totalAmount);
+  const less = isFinance ? 0 : safeNum(data.discount);
+  const currentBill = isFinance ? 0 : safeNum(data.netBill);
+  const previousBalance = safeNum(
+    isFinance ? (data.totalPendingAmount ?? data.previousBalance) : data.previousBalance
+  );
+  const received = safeNum(
+    isFinance ? (data.paidAmount ?? data.received) : data.received
+  );
+  const currentBalance = safeNum(
+    isFinance ? (data.remainingAmount ?? data.balance) : data.balance
+  );
+  const totalBalance = safeNum(
+    isFinance ? (data.remainingAmount ?? data.totalPayable) : data.totalPayable
+  );
+
+  return {
+    totalItems,
+    totalQty,
+    totalBill,
+    less,
+    previousBalance,
+    currentBill,
+    received,
+    currentBalance,
+    totalBalance,
+  };
+}
+
+const money = (value: number, precision = 2) => safeNum(value).toFixed(precision);
 const quantity = (value: number) => {
-  const n = Number(value || 0);
+  const n = safeNum(value);
   if (Number.isInteger(n)) return String(n);
   return parseFloat(n.toFixed(2)).toString();
 };
+export const formatSummaryMoney = (value: number) => safeNum(value).toFixed(2);
+export const formatSummaryQty = (value: number) => safeNum(value).toFixed(3);
 
 export const downloadReceiptPDF = (data: ReceiptData) => {
   const receiptSettings = getReceiptSettings(data.receiptSettings);
   const itemCount = data.items ? data.items.length : 0;
   // Calculate dynamic content height so thermal rolls don't feed 297mm of blank paper
-  const estimatedHeight = Math.max(90, Math.min(600, 75 + (itemCount * 8) + (data.hasAccountLedger ? 35 : 20)));
+  const estimatedHeight = Math.max(110, Math.min(600, 95 + (itemCount * 8) + (data.receiptType === "finance" ? 30 : 25)));
   const doc = new jsPDF({ unit: "mm", format: [80, estimatedHeight] });
   
   const isUrdu = data.receiptLanguage === "urdu" || containsArabic(data.companyName) || data.items.some(it => containsArabic(it.nameUrdu || ""));
@@ -236,15 +290,17 @@ export const downloadReceiptPDF = (data: ReceiptData) => {
     y = (doc as any).lastAutoTable.finalY;
   }
 
+  const summary = getStandardizedReceiptSummary(data);
+
   y += 2.5;
   if (data.receiptType === "finance") {
     autoTable(doc, {
       startY: y,
       head: [["Payment Summary", "Amount"]],
       body: [
-        ["Total Pending Amount", money(data.totalPendingAmount ?? data.previousBalance, 2)],
-        ["Paid Amount", money(data.paidAmount ?? data.received, 2)],
-        ["Remaining Amount", money(data.remainingAmount ?? data.balance, 2)],
+        ["Total Pending Amount", formatSummaryMoney(summary.previousBalance)],
+        ["Paid Amount", formatSummaryMoney(summary.received)],
+        ["Remaining Amount", formatSummaryMoney(summary.totalBalance)],
       ],
       theme: "grid",
       styles: { font: "times", fontSize: receiptSettings.receiptBodyFontSize * 0.75, cellPadding: receiptSettings.receiptRowHeight / 20, lineColor: [0, 0, 0], lineWidth: 0.2 },
@@ -254,15 +310,15 @@ export const downloadReceiptPDF = (data: ReceiptData) => {
     });
     y = (doc as any).lastAutoTable.finalY + 3;
   } else {
-    const receiptItems = data.items;
+    const receiptItems = data.items || [];
     autoTable(doc, {
       startY: y,
       head: [["Qty", "Item Name", "Price", "Sum"]],
       body: receiptItems.map((item) => [
         quantity(item.quantity),
         item.name.toUpperCase(),
-        money(item.rate),
-        money(item.total),
+        money(item.rate, 0),
+        money(item.total, 0),
       ]),
       theme: "grid",
       styles: {
@@ -288,62 +344,27 @@ export const downloadReceiptPDF = (data: ReceiptData) => {
       margin: { left, right },
     });
     y = (doc as any).lastAutoTable.finalY + 3;
-
-    ensureSpace(29);
-    const totalQty = data.items.reduce((sum, item) => sum + Number(item.quantity || 0), 0);
-    const footerBody: string[][] = [
-      [`Total Items: ${data.items.length}`, `Total Bill: ${money(data.totalAmount)}`],
-    ];
-
-    if (data.discount > 0) {
-      footerBody.push([`Total Qty: ${quantity(totalQty)}`, `Less: ${money(data.discount)}`]);
-      footerBody.push([
-        hasAccountLedger ? `Previous Balance: ${money(data.previousBalance)}` : "",
-        `Current Bill: ${money(data.netBill)}`
-      ]);
-    } else {
-      footerBody.push([
-        `Total Qty: ${quantity(totalQty)}`,
-        `Current Bill: ${money(data.netBill)}`
-      ]);
-      if (hasAccountLedger) {
-        footerBody.push([
-          `Previous Balance: ${money(data.previousBalance)}`,
-          ""
-        ]);
-      }
-    }
-
-    if (hasAccountLedger) {
-      footerBody.push([
-        `${data.totalPayable < 0 ? "Customer Credit" : "Total Balance"}: ${money(data.totalPayable)}`,
-        `Received: ${money(data.received)}`
-      ]);
-      footerBody.push([
-        "",
-        `Current Bill Balance: ${money(data.balance)}`
-      ]);
-    } else {
-      footerBody.push([
-        "",
-        `Received: ${money(data.received)}`
-      ]);
-      footerBody.push([
-        "",
-        `Balance / Change: ${money(data.balance)}`
-      ]);
-    }
-
-    autoTable(doc, {
-      startY: y,
-      body: footerBody,
-      theme: "plain",
-      styles: { font: "times", fontSize: receiptSettings.receiptFooterFontSize * 0.75, cellPadding: receiptSettings.receiptRowHeight / 32 },
-      columnStyles: { 0: { cellWidth: 36 }, 1: { cellWidth: 36, halign: "right" } },
-      margin: { left, right },
-    });
-    y = (doc as any).lastAutoTable.finalY + 2;
   }
+
+  // Standardized complete financial summary — always rendered on every receipt type
+  ensureSpace(34);
+  const footerBody: string[][] = [
+    [`Total Items: ${summary.totalItems}`, `Total Bill: ${formatSummaryMoney(summary.totalBill)}`],
+    [`Total Qty: ${formatSummaryQty(summary.totalQty)}`, `Less: ${formatSummaryMoney(summary.less)}`],
+    [`Previous Balance: ${formatSummaryMoney(summary.previousBalance)}`, `Current Bill: ${formatSummaryMoney(summary.currentBill)}`],
+    [`Total Balance: ${formatSummaryMoney(summary.totalBalance)}`, `Received: ${formatSummaryMoney(summary.received)}`],
+    ["", `Current Balance: ${formatSummaryMoney(summary.currentBalance)}`],
+  ];
+
+  autoTable(doc, {
+    startY: y,
+    body: footerBody,
+    theme: "plain",
+    styles: { font: "times", fontSize: receiptSettings.receiptFooterFontSize * 0.75, cellPadding: receiptSettings.receiptRowHeight / 32 },
+    columnStyles: { 0: { cellWidth: 36 }, 1: { cellWidth: 36, halign: "right" } },
+    margin: { left, right },
+  });
+  y = (doc as any).lastAutoTable.finalY + 2;
 
   const footerFontSize = receiptSettings.receiptFooterFontSize * 0.75;
   doc.setFont("times", "bold");
