@@ -1,5 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from sqlalchemy import func, or_, asc, desc
+from sqlalchemy import func, or_, asc, desc, case
 from sqlalchemy.orm import Session, selectinload
 from sqlalchemy.exc import IntegrityError
 from typing import List, Optional, Dict, Any
@@ -239,6 +239,11 @@ def get_items(
     return [serialize_item(item) for item in items]
 
 
+def _escape_like(value: str) -> str:
+    """Escape SQL LIKE/ILIKE wildcard characters."""
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
 @router.get("/items/paginated")
 def get_items_paginated(
     page: int = Query(1, ge=1),
@@ -259,25 +264,34 @@ def get_items_paginated(
     category_term = (category or "").strip()
     manufacturer_term = (manufacturer or "").strip()
 
+    escaped_search = _escape_like(search_term) if search_term else ""
+    escaped_search_urdu = _escape_like(search_urdu_term) if search_urdu_term else ""
+
     if search_term:
         has_filters = True
-        like_pat = f"%{search_term}%"
+        like_pat = f"%{escaped_search}%"
         conditions = [
-            models.Item.name.ilike(like_pat),
-            models.Item.name_urdu.ilike(like_pat),
-            models.Item.barcode.ilike(like_pat),
+            models.Item.name.ilike(like_pat, escape="\\"),
+            models.Item.name_urdu.ilike(like_pat, escape="\\"),
+            models.Item.barcode.ilike(like_pat, escape="\\"),
         ]
         if search_urdu_term and search_urdu_term != search_term:
-            conditions.append(models.Item.name_urdu.ilike(f"%{search_urdu_term}%"))
+            conditions.append(
+                models.Item.name_urdu.ilike(f"%{escaped_search_urdu}%", escape="\\")
+            )
         base_query = base_query.filter(or_(*conditions))
 
     if category_term:
         has_filters = True
-        base_query = base_query.filter(models.Item.category_name.ilike(f"%{category_term}%"))
+        base_query = base_query.filter(
+            models.Item.category_name.ilike(f"%{_escape_like(category_term)}%", escape="\\")
+        )
 
     if manufacturer_term:
         has_filters = True
-        base_query = base_query.filter(models.Item.manufacturer_name.ilike(f"%{manufacturer_term}%"))
+        base_query = base_query.filter(
+            models.Item.manufacturer_name.ilike(f"%{_escape_like(manufacturer_term)}%", escape="\\")
+        )
 
     # Aggregate KPIs over the complete filtered inventory (single lightweight SQL query)
     agg = base_query.with_entities(
@@ -314,13 +328,47 @@ def get_items_paginated(
     sort_col = sort_columns.get(sort_by, models.Item.name)
     order_expr = desc(sort_col) if sort_dir.lower() == "desc" else asc(sort_col)
 
+    order_clauses = []
+    if search_term:
+        search_lower = search_term.lower()
+        prefix_pat = f"{escaped_search}%"
+
+        exact_conditions = [
+            func.lower(models.Item.name) == search_lower,
+            func.lower(func.coalesce(models.Item.name_urdu, "")) == search_lower,
+            func.lower(func.coalesce(models.Item.barcode, "")) == search_lower,
+        ]
+        prefix_conditions = [
+            models.Item.name.ilike(prefix_pat, escape="\\"),
+            models.Item.name_urdu.ilike(prefix_pat, escape="\\"),
+            models.Item.barcode.ilike(prefix_pat, escape="\\"),
+        ]
+        if search_urdu_term and search_urdu_term != search_term:
+            search_urdu_lower = search_urdu_term.lower()
+            prefix_urdu_pat = f"{escaped_search_urdu}%"
+            exact_conditions.append(
+                func.lower(func.coalesce(models.Item.name_urdu, "")) == search_urdu_lower
+            )
+            prefix_conditions.append(
+                models.Item.name_urdu.ilike(prefix_urdu_pat, escape="\\")
+            )
+
+        relevance_rank = case(
+            (or_(*exact_conditions), 0),
+            (or_(*prefix_conditions), 1),
+            else_=2,
+        )
+        order_clauses.append(asc(relevance_rank))
+
+    order_clauses.extend([order_expr, asc(models.Item.id)])
+
     total_pages = max(1, (total_filtered + page_size - 1) // page_size)
     safe_page = min(page, total_pages)
     offset = (safe_page - 1) * page_size
 
     items = (
         base_query
-        .order_by(order_expr, asc(models.Item.id))
+        .order_by(*order_clauses)
         .offset(offset)
         .limit(page_size)
         .all()

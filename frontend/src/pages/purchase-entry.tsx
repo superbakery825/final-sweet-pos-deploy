@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect } from "react";
+import { useState, useRef, useEffect, useMemo } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { useLocation } from "wouter";
 import { format } from "date-fns";
@@ -17,6 +17,7 @@ import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
 import { ReceiptPreview } from "@/components/receipt-preview";
 import { transliterateText } from "@/lib/urdu-transliteration";
+import { getItemSearchRank } from "@/lib/item-search";
 import { type ReceiptData } from "@/lib/receipt-generator";
 
 interface PurchaseItem {
@@ -65,7 +66,8 @@ interface SmartSearchOption {
 function useSmartSearch<T extends SmartSearchOption>(
   options: T[],
   onSelect: (option: T) => void,
-  searchFields: (option: T, term: string) => boolean
+  searchFields: (option: T, term: string) => boolean,
+  rankOption?: (option: T, term: string) => number
 ) {
   const [term, setTerm] = useState("");
   const [open, setOpen] = useState(false);
@@ -73,9 +75,21 @@ function useSmartSearch<T extends SmartSearchOption>(
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
 
-  const filtered = term
-    ? options.filter((o) => searchFields(o, term))
-    : [];
+  const filtered = useMemo(() => {
+    const trimmed = term.trim();
+    if (!trimmed) return [];
+    const matches = options.filter((o) => searchFields(o, trimmed));
+    if (!rankOption) return matches;
+    return matches
+      .map((o) => ({ option: o, rank: rankOption(o, trimmed) }))
+      .sort((a, b) => {
+        if (a.rank !== b.rank) return a.rank - b.rank;
+        return a.option.label.localeCompare(b.option.label, undefined, {
+          sensitivity: "base",
+        });
+      })
+      .map((entry) => entry.option);
+  }, [options, term, searchFields, rankOption]);
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (!open || filtered.length === 0) return;
@@ -97,6 +111,19 @@ function useSmartSearch<T extends SmartSearchOption>(
       setOpen(false);
     }
   };
+
+  useEffect(() => {
+    setActiveIndex(0);
+  }, [term]);
+
+  useEffect(() => {
+    if (open && listRef.current) {
+      const activeEl = listRef.current.children[activeIndex] as HTMLElement | undefined;
+      if (activeEl) {
+        activeEl.scrollIntoView({ block: "nearest" });
+      }
+    }
+  }, [activeIndex, open, filtered.length]);
 
   return {
     term,
@@ -435,6 +462,12 @@ export default function PurchaseEntryPage() {
         (urduName && (urduName.includes(t) || (tUrdu && urduName.includes(tUrdu)))) ||
         Boolean(raw.barcode && raw.barcode.toLowerCase().includes(t))
       );
+    },
+    (o, term) => {
+      const t = term.toLowerCase();
+      const tUrdu = transliterateText(t).toLowerCase();
+      const rank = getItemSearchRank(o.raw as any, t, tUrdu);
+      return rank === -1 ? 99 : rank;
     }
   );
 

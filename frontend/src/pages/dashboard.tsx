@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect } from "react";
+import { useState, useRef, useEffect, useMemo } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { useLocation } from "wouter";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -15,6 +15,7 @@ import { Plus, Minus, Trash2, Printer, FileDown, Search, MapPin, Phone, User, Sc
 import { type Item, type Customer, type BankAccount, type Vendor } from "@shared/schema";
 import { CameraScanner } from "@/components/camera-scanner";
 import { transliterateText } from "@/lib/urdu-transliteration";
+import { filterAndSortItems } from "@/lib/item-search";
 import { ReceiptPreview } from "@/components/receipt-preview";
 import { type ReceiptData, type ReceiptSettings } from "@/lib/receipt-generator";
 
@@ -633,15 +634,10 @@ export default function Dashboard({ editSaleIdOverride = null, editReturnIdOverr
     }
   };
 
-  const filteredItems = items.filter(item => {
-    const s = searchTerm.toLowerCase();
-    const sUrdu = transliterateText(s);
-    const nameMatch = item.name.toLowerCase().includes(s);
-    const urduName = String((item as any).nameUrdu || (item as any).name_urdu || "").toLowerCase();
-    const urduMatch = Boolean(urduName && (urduName.includes(s) || (sUrdu && urduName.includes(sUrdu))));
-    const barcodeMatch = Boolean((item as any).barcode && (item as any).barcode.toLowerCase().includes(s));
-    return nameMatch || urduMatch || barcodeMatch;
-  });
+  const filteredItems = useMemo(
+    () => filterAndSortItems(items, searchTerm),
+    [items, searchTerm]
+  );
 
   const selectedParty = selectedPartyType === "customer"
     ? customers.find(c => c.id === selectedPartyId)

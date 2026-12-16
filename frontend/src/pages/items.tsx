@@ -514,10 +514,10 @@ export default function ItemsPage() {
   const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
   const [formData, setFormData] = useState(EMPTY_FORM);
 
-  // 300ms debounced search values
-  const debouncedItemSearch = useDebouncedValue(itemSearch.trim(), 300);
-  const debouncedManufacturerSearch = useDebouncedValue(manufacturerSearch.trim(), 300);
-  const debouncedCategorySearch = useDebouncedValue(categorySearch.trim(), 300);
+  // 200ms debounced search values for responsive live filtering without excessive API requests
+  const debouncedItemSearch = useDebouncedValue(itemSearch.trim(), 200);
+  const debouncedManufacturerSearch = useDebouncedValue(manufacturerSearch.trim(), 200);
+  const debouncedCategorySearch = useDebouncedValue(categorySearch.trim(), 200);
 
   // Compute Urdu transliteration once per debounced query (never inside a row loop)
   const debouncedItemSearchUrdu = useMemo(
@@ -562,7 +562,7 @@ export default function ItemsPage() {
     isFetching,
   } = useQuery<PaginatedItemsResponse>({
     queryKey: paginatedQueryKey,
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       const params = new URLSearchParams({
         page: String(page),
         page_size: String(pageSize),
@@ -576,7 +576,7 @@ export default function ItemsPage() {
       if (debouncedCategorySearch) params.set("category", debouncedCategorySearch);
       if (debouncedManufacturerSearch) params.set("manufacturer", debouncedManufacturerSearch);
 
-      const r = await fetch(`/api/items/paginated?${params.toString()}`);
+      const r = await fetch(`/api/items/paginated?${params.toString()}`, { signal });
       if (!r.ok) {
         return {
           items: [],
