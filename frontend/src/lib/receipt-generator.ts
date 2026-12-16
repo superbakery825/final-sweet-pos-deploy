@@ -352,8 +352,8 @@ export const downloadReceiptPDF = (data: ReceiptData) => {
     [`Total Items: ${summary.totalItems}`, `Total Bill: ${formatSummaryMoney(summary.totalBill)}`],
     [`Total Qty: ${formatSummaryQty(summary.totalQty)}`, `Less: ${formatSummaryMoney(summary.less)}`],
     [`Previous Balance: ${formatSummaryMoney(summary.previousBalance)}`, `Current Bill: ${formatSummaryMoney(summary.currentBill)}`],
-    [`Total Balance: ${formatSummaryMoney(summary.totalBalance)}`, `Received: ${formatSummaryMoney(summary.received)}`],
-    ["", `Current Balance: ${formatSummaryMoney(summary.currentBalance)}`],
+    [`Current Balance: ${formatSummaryMoney(summary.currentBalance)}`, `Received: ${formatSummaryMoney(summary.received)}`],
+    [`Total Balance: ${formatSummaryMoney(summary.totalBalance)}`, `Current Balance: ${formatSummaryMoney(summary.currentBalance)}`],
   ];
 
   autoTable(doc, {

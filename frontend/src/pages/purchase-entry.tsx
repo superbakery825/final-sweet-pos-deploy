@@ -1005,8 +1005,8 @@ export default function PurchaseEntryPage() {
           [`Total Items: ${totalItemsCount}`, `Total Bill: ${Number(data.total || 0).toFixed(2)}`],
           [`Total Qty: ${totalQtySum.toFixed(3)}`, `Less: ${disc.toFixed(2)}`],
           [`Previous Balance: ${prevBal.toFixed(2)}`, `Current Bill: ${netPurch.toFixed(2)}`],
-          [`Total Balance: ${finalRemaining.toFixed(2)}`, `Received: ${totalPaid.toFixed(2)}`],
-          ["", `Current Balance: ${currentBal.toFixed(2)}`],
+          [`Current Balance: ${currentBal.toFixed(2)}`, `Received: ${totalPaid.toFixed(2)}`],
+          [`Total Balance: ${finalRemaining.toFixed(2)}`, `Current Balance: ${currentBal.toFixed(2)}`],
         ],
         theme: "plain",
         styles: { font: "times", fontSize: 10, cellPadding: 1.5 },
@@ -1835,6 +1835,7 @@ export default function PurchaseEntryPage() {
                       <div className="flex justify-between"><span>Total Qty:</span><span className="font-mono">{totalQtySum.toFixed(3)}</span></div>
                       <div className="my-1 border-t" />
                       <div className="flex justify-between font-bold"><span>Previous Balance:</span><span className="font-mono">{prevBal.toFixed(2)}</span></div>
+                      <div className="flex justify-between font-bold"><span>Current Balance:</span><span className="font-mono">{currentBalance.toFixed(2)}</span></div>
                       <div className="flex justify-between font-bold text-destructive"><span>Total Balance:</span><span className="font-mono">{finalRemaining.toFixed(2)}</span></div>
                     </div>
                     <div className="space-y-1">

@@ -210,6 +210,7 @@ export function ReceiptPreview({ data, onClose, onPrint = () => window.print() }
                     <ReceiptRow label="کل تعداد:" value={formatSummaryQty(summary.totalQty)} />
                     <div className="my-1 border-t border-black" />
                     <ReceiptRow label="سابقہ بقایا:" value={formatSummaryMoney(summary.previousBalance)} strong />
+                    <ReceiptRow label="موجودہ بقایا:" value={formatSummaryMoney(summary.currentBalance)} strong />
                     <ReceiptRow label="کل بقایا:" value={formatSummaryMoney(summary.totalBalance)} strong />
                   </div>
                   <div className="min-w-0">
@@ -311,6 +312,7 @@ export function ReceiptPreview({ data, onClose, onPrint = () => window.print() }
                     <ReceiptRow label="Total Qty:" value={formatSummaryQty(summary.totalQty)} />
                     <div className="my-1 border-t border-black" />
                     <ReceiptRow label="Previous Balance:" value={formatSummaryMoney(summary.previousBalance)} strong />
+                    <ReceiptRow label="Current Balance:" value={formatSummaryMoney(summary.currentBalance)} strong />
                     <ReceiptRow label="Total Balance:" value={formatSummaryMoney(summary.totalBalance)} strong />
                   </div>
                   <div className="min-w-0">
