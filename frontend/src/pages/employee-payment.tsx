@@ -8,6 +8,7 @@ import { queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -44,7 +45,10 @@ export default function EmployeePayment() {
   const [paymentMethod, setPaymentMethod] = useState<"cash" | "bank">("cash");
   const [bankAccountId, setBankAccountId] = useState("");
   const [notes, setNotes] = useState("");
-  const [completedPayment, setCompletedPayment] = useState<Salary | null>(null);
+  const [completedPaymentReceipt, setCompletedPaymentReceipt] = useState<{
+    payment: Salary;
+    employee: Employee;
+  } | null>(null);
 
   const { data: employees = [] } = useQuery<Employee[]>({
     queryKey: ["/api/employees"],
@@ -103,14 +107,24 @@ export default function EmployeePayment() {
       return result;
     }),
     onSuccess: (payment: Salary) => {
+      const paidEmployee = selectedEmployee;
+      queryClient.invalidateQueries({ queryKey: ["/api/employees"] });
       queryClient.invalidateQueries({ queryKey: ["/api/employees/payroll-summary"] });
       queryClient.invalidateQueries({ queryKey: ["/api/salaries"] });
       queryClient.invalidateQueries({ queryKey: ["/api/bank-accounts"] });
       queryClient.invalidateQueries({ queryKey: ["/api/finance/overview"] });
       queryClient.invalidateQueries({ queryKey: ["/api/finance/statement"] });
+      if (paidEmployee) {
+        setCompletedPaymentReceipt({ payment, employee: paidEmployee });
+      }
+      setEmployeeId("");
+      setEmployeeSearch("");
+      setShowEmployeeResults(false);
       setAmount("");
+      setPaymentDate(today);
+      setPaymentMethod("cash");
+      setBankAccountId("");
       setNotes("");
-      setCompletedPayment(payment);
       toast({ title: "Employee payment recorded", description: "Balance and employee history have been updated." });
     },
     onError: (error: Error) => toast({ title: "Payment failed", description: error.message, variant: "destructive" }),
@@ -142,14 +156,24 @@ export default function EmployeePayment() {
         </Button>
       </div>
 
-      {completedPayment && selectedEmployee && (
-        <EmployeePaymentSlip
-          payment={completedPayment}
-          employee={selectedEmployee}
-          company={companySettings}
-          bankAccount={bankAccounts.find((account) => account.id === completedPayment.bankAccountId)}
-        />
-      )}
+      <Dialog open={!!completedPaymentReceipt} onOpenChange={(open) => { if (!open) setCompletedPaymentReceipt(null); }}>
+        <DialogContent className="max-w-2xl p-4 sm:p-6 receipt-preview-dialog">
+          <DialogHeader className="sr-only">
+            <DialogTitle>Employee Payment Slip</DialogTitle>
+          </DialogHeader>
+          {completedPaymentReceipt && (
+            <EmployeePaymentSlip
+              payment={completedPaymentReceipt.payment}
+              employee={completedPaymentReceipt.employee}
+              company={companySettings}
+              bankAccount={bankAccounts.find(
+                (account) => account.id === (completedPaymentReceipt.payment.bankAccountId ?? (completedPaymentReceipt.payment as any).bank_account_id)
+              )}
+              onClose={() => setCompletedPaymentReceipt(null)}
+            />
+          )}
+        </DialogContent>
+      </Dialog>
 
       <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(340px,0.65fr)]">
         <Card className="overflow-visible">

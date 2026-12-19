@@ -4,7 +4,7 @@ import { format } from "date-fns";
 import { useLocation } from "wouter";
 import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
-import { CalendarDays, CreditCard, FileDown, Search, UserRound, WalletCards } from "lucide-react";
+import { CalendarDays, CreditCard, FileDown, Pencil, Search, UserRound, WalletCards } from "lucide-react";
 import { type BankAccount, type Employee, type Salary } from "@shared/schema";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -13,6 +13,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { EmployeePaymentSlip } from "@/components/employee-payment-slip";
+import { EditEmployeePaymentDialog } from "@/components/edit-employee-payment-dialog";
 
 interface CompanySettings {
   companyName?: string;
@@ -108,6 +109,7 @@ export default function EmployeeHistory() {
   const [startDate, setStartDate] = useState(monthStart);
   const [endDate, setEndDate] = useState(today);
   const [selectedPayment, setSelectedPayment] = useState<Salary | null>(null);
+  const [editingPayment, setEditingPayment] = useState<Salary | null>(null);
 
   const { data: employees = [] } = useQuery<Employee[]>({
     queryKey: ["/api/employees"],
@@ -319,6 +321,13 @@ export default function EmployeeHistory() {
 
       {summary && (
         <>
+          <EditEmployeePaymentDialog
+            open={!!editingPayment}
+            onOpenChange={(open) => { if (!open) setEditingPayment(null); }}
+            payment={editingPayment}
+            employees={employees}
+            bankAccounts={bankAccounts}
+          />
           <Dialog open={!!selectedPayment} onOpenChange={(open) => { if (!open) setSelectedPayment(null); }}>
             <DialogContent className="max-w-2xl p-4 sm:p-6 receipt-preview-dialog">
               <DialogHeader className="sr-only">
@@ -417,7 +426,7 @@ export default function EmployeeHistory() {
                       <TableHead>Amount</TableHead>
                       <TableHead>Payment Method</TableHead>
                       <TableHead>Additional Note</TableHead>
-                      <TableHead className="text-right">Slip</TableHead>
+                      <TableHead className="text-right">Actions</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
@@ -428,9 +437,15 @@ export default function EmployeeHistory() {
                         <TableCell className="capitalize">{payment.paymentMethod === "bank" ? "Bank" : "Cash"}</TableCell>
                         <TableCell>{payment.notes || "—"}</TableCell>
                         <TableCell className="text-right">
-                          <Button size="sm" variant="outline" onClick={() => setSelectedPayment(payment)} data-testid={`button-payment-slip-${payment.id}`}>
-                            View Slip
-                          </Button>
+                          <div className="flex justify-end gap-2">
+                            <Button size="sm" variant="outline" onClick={() => setEditingPayment(payment)} data-testid={`button-edit-history-payment-${payment.id}`}>
+                              <Pencil className="mr-1 h-3.5 w-3.5" />
+                              Edit
+                            </Button>
+                            <Button size="sm" variant="outline" onClick={() => setSelectedPayment(payment)} data-testid={`button-payment-slip-${payment.id}`}>
+                              View Slip
+                            </Button>
+                          </div>
                         </TableCell>
                       </TableRow>
                     )) : (

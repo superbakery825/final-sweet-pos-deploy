@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
-import { Employee, Attendance, Salary, InsertEmployee } from "@shared/schema";
+import { Employee, Attendance, Salary, InsertEmployee, type BankAccount } from "@shared/schema";
+import { EditEmployeePaymentDialog } from "@/components/edit-employee-payment-dialog";
 import { useLocation } from "wouter";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { Button } from "@/components/ui/button";
@@ -47,7 +48,6 @@ export default function EmployeeManagement() {
   const [salaryNameFilter, setSalaryNameFilter] = useState("");
   const [salaryEditOpen, setSalaryEditOpen] = useState(false);
   const [selectedSalary, setSelectedSalary] = useState<Salary | null>(null);
-  const [salaryEditAmount, setSalaryEditAmount] = useState("");
   const [salaryToDelete, setSalaryToDelete] = useState<any | null>(null);
   const [addDialogOpen, setAddDialogOpen] = useState(false);
 
@@ -56,6 +56,10 @@ export default function EmployeeManagement() {
   const { data: employees } = useQuery<Employee[]>({ queryKey: ["/api/employees"] });
   const { data: attendance } = useQuery<Attendance[]>({ queryKey: ["/api/attendance"] });
   const { data: salaries } = useQuery<Salary[]>({ queryKey: ["/api/salaries"] });
+  const { data: bankAccounts = [] } = useQuery<BankAccount[]>({
+    queryKey: ["/api/bank-accounts"],
+    queryFn: () => fetch("/api/bank-accounts").then(async (response) => { if (!response.ok) return []; return response.json(); }),
+  });
 
   const addEmployeeMutation = useMutation({
     mutationFn: async (data: InsertEmployee) => {
@@ -111,25 +115,6 @@ export default function EmployeeManagement() {
       toast({ title: "Employee updated" });
     },
     onError: (e: Error) => toast({ title: "Could not update employee", description: e.message, variant: "destructive" }),
-  });
-
-  const updateSalaryMutation = useMutation({
-    mutationFn: async ({ id, amount }: { id: number; amount: number }) => {
-      const res = await apiRequest("PUT", `/api/salaries/${id}`, { amount });
-      return res.json();
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/employees"] });
-      queryClient.invalidateQueries({ queryKey: ["/api/salaries"] });
-      queryClient.invalidateQueries({ queryKey: ["/api/bank-accounts"] });
-      queryClient.invalidateQueries({ queryKey: ["/api/finance/overview"] });
-      queryClient.invalidateQueries({ queryKey: ["/api/finance/statement"] });
-      queryClient.invalidateQueries({ queryKey: ["/api/employees/payroll-summary"] });
-      setSalaryEditOpen(false);
-      setSelectedSalary(null);
-      toast({ title: "Paid amount updated", description: "The account balance and salary history were updated." });
-    },
-    onError: (error: Error) => toast({ title: "Unable to update paid amount", description: error.message, variant: "destructive" }),
   });
 
   const deleteSalaryMutation = useMutation({
@@ -272,7 +257,6 @@ export default function EmployeeManagement() {
 
   const openSalaryEdit = (salary: Salary) => {
     setSelectedSalary(salary);
-    setSalaryEditAmount(String(Number(salary.amount || 0)));
     setSalaryEditOpen(true);
   };
 
@@ -443,45 +427,16 @@ export default function EmployeeManagement() {
         </DialogContent>
       </Dialog>
 
-      <Dialog open={salaryEditOpen} onOpenChange={setSalaryEditOpen}>
-        <DialogContent className="max-w-sm">
-          <DialogHeader>
-            <DialogTitle>Edit Paid Amount</DialogTitle>
-          </DialogHeader>
-          {selectedSalary && (
-            <div className="space-y-4">
-              <div className="rounded-md bg-muted p-3 text-sm">
-                <div className="font-medium">{employees?.find((employee: any) => employee.id === ((selectedSalary as any).employeeId ?? (selectedSalary as any).employee_id))?.name || "Employee"}</div>
-                <div className="text-muted-foreground">{safeFormatDate((selectedSalary as any).paymentDate || (selectedSalary as any).payment_date, "PP", "—")} · {((selectedSalary as any).paymentMethod || (selectedSalary as any).payment_method) === "bank" ? "Bank" : "Cash"}</div>
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="salary-edit-amount">Paid Amount</Label>
-                <Input
-                  id="salary-edit-amount"
-                  type="number"
-                  min="0.01"
-                  step="0.01"
-                  value={salaryEditAmount}
-                  onChange={(event) => setSalaryEditAmount(event.target.value)}
-                  data-testid="input-edit-paid-amount"
-                />
-              </div>
-              <div className="flex gap-2">
-                <Button variant="outline" className="flex-1" onClick={() => setSalaryEditOpen(false)}>Cancel</Button>
-                <Button
-                  className="flex-1"
-                  disabled={updateSalaryMutation.isPending || Number(salaryEditAmount) <= 0}
-                  onClick={() => updateSalaryMutation.mutate({ id: selectedSalary.id, amount: Number(salaryEditAmount) })}
-                  data-testid="button-save-paid-amount"
-                >
-                  <Save className="mr-2 h-4 w-4" />
-                  Save Amount
-                </Button>
-              </div>
-            </div>
-          )}
-        </DialogContent>
-      </Dialog>
+      <EditEmployeePaymentDialog
+        open={salaryEditOpen}
+        onOpenChange={(open) => {
+          setSalaryEditOpen(open);
+          if (!open) setSelectedSalary(null);
+        }}
+        payment={selectedSalary}
+        employees={employees || []}
+        bankAccounts={bankAccounts}
+      />
 
       <Tabs defaultValue="attendance">
         <TabsList>
@@ -806,7 +761,7 @@ export default function EmployeeManagement() {
                           <div className="flex justify-end gap-2">
                             <Button size="sm" variant="outline" onClick={() => openSalaryEdit(s)} data-testid={`button-edit-salary-${s.id}`}>
                               <Pencil className="mr-1 h-4 w-4" />
-                              Edit Amount
+                              Edit
                             </Button>
                             <Button
                               size="sm"

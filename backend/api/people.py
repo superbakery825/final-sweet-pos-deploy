@@ -2507,7 +2507,7 @@ def get_payroll_summary(
         sal_query = sal_query.filter(Salary.payment_date >= start_date)
     if end_date:
         sal_query = sal_query.filter(Salary.payment_date <= f"{end_date} 23:59:59")
-    salaries = sal_query.order_by(Salary.payment_date.desc()).all()
+    salaries = sal_query.order_by(Salary.payment_date.desc(), Salary.id.desc()).all()
     partial_withdrawals = round2(sum((round2(s.amount) for s in salaries), Decimal("0.00")))
     payments = [serialize_salary(s) for s in salaries]
 
@@ -2731,15 +2731,33 @@ def create_salary(salary: SalaryCreate, db: Session = Depends(get_db)):
         raise HTTPException(status_code=404, detail="Employee not found")
 
     try:
-        db_salary = Salary(**salary.model_dump(exclude_unset=True))
+        salary_payload = salary.model_dump(exclude_unset=True)
+        raw_pd = salary_payload.get("payment_date")
+        if isinstance(raw_pd, str):
+            raw_pd = raw_pd.strip()
+            if raw_pd:
+                try:
+                    salary_payload["payment_date"] = datetime.strptime(raw_pd[:10], "%Y-%m-%d")
+                except Exception:
+                    raise HTTPException(status_code=400, detail="Invalid payment date format. Expected YYYY-MM-DD.")
+            else:
+                salary_payload.pop("payment_date", None)
+
+        method = (salary.payment_method or "cash").lower().strip()
+        if method not in ("cash", "bank"):
+            raise HTTPException(status_code=400, detail="Payment method must be 'cash' or 'bank'")
+        salary_payload["payment_method"] = method
+        if method != "bank":
+            salary_payload["bank_account_id"] = None
+
+        db_salary = Salary(**salary_payload)
         db.add(db_salary)
         db.flush()
 
-        method = (salary.payment_method or "cash").lower().strip()
         if method == "bank":
-            if not salary.bank_account_id:
+            if not db_salary.bank_account_id:
                 raise HTTPException(status_code=400, detail="Bank account is required for bank payment method")
-            bank = db.query(BankAccount).filter(BankAccount.id == salary.bank_account_id).with_for_update().first()
+            bank = db.query(BankAccount).filter(BankAccount.id == db_salary.bank_account_id).with_for_update().first()
             if not bank:
                 raise HTTPException(status_code=404, detail="Bank account not found")
             bank.balance = round2(bank.balance) - amount
@@ -2752,12 +2770,14 @@ def create_salary(salary: SalaryCreate, db: Session = Depends(get_db)):
             cash.balance = round2(cash.balance) - amount
 
         ft = FinancialTransaction(
+            date=db_salary.payment_date or datetime.now(),
             account_type=method,
-            bank_account_id=salary.bank_account_id if method == "bank" else None,
+            bank_account_id=db_salary.bank_account_id if method == "bank" else None,
             transaction_type="salary",
             entry_side="debit",
             amount=amount,
-            description=f"Salary payment to {db_employee.name} for {salary.month}".strip(),
+            description=f"Salary payment to {db_employee.name} for {db_salary.month}".strip(),
+            notes=db_salary.notes,
             reference_id=db_salary.id,
             reference_type="salary"
         )
@@ -2780,67 +2800,116 @@ def update_salary(id: int, salary: SalaryUpdate, db: Session = Depends(get_db)):
         if not db_salary:
             raise HTTPException(status_code=404, detail="Salary payment not found")
 
-        db_employee = db.query(Employee).filter(Employee.id == db_salary.employee_id).first()
+        update_data = salary.model_dump(exclude_unset=True)
 
+        # 1. Resolve and validate target employee
+        new_employee_id = update_data.get("employee_id", db_salary.employee_id)
+        if new_employee_id is None:
+            new_employee_id = db_salary.employee_id
+        db_employee = db.query(Employee).filter(Employee.id == new_employee_id).first()
+        if not db_employee:
+            raise HTTPException(status_code=404, detail="Employee not found")
+
+        # 2. Resolve and validate amount, payment method, and bank account
         old_amount = round2(db_salary.amount)
         old_method = (db_salary.payment_method or "cash").lower().strip()
         old_bank_id = db_salary.bank_account_id
 
-        # 1. Revert old drawer / bank balance deduction
-        if old_method == "bank" and old_bank_id:
-            bank = db.query(BankAccount).filter(BankAccount.id == old_bank_id).with_for_update().first()
-            if bank:
-                bank.balance = round2(bank.balance) + old_amount
-        else:
-            cash = db.query(CashBalance).with_for_update().first()
-            if cash:
-                cash.balance = round2(cash.balance) + old_amount
-
-        # 2. Determine new values
-        update_data = salary.model_dump(exclude_unset=True)
         new_amount = round2(salary.amount) if salary.amount is not None else old_amount
         if new_amount <= 0:
             raise HTTPException(status_code=400, detail="Salary amount must be greater than zero")
 
         new_method = (salary.payment_method or old_method).lower().strip()
-        new_bank_id = salary.bank_account_id if salary.bank_account_id is not None else old_bank_id
+        if new_method not in ("cash", "bank"):
+            raise HTTPException(status_code=400, detail="Payment method must be 'cash' or 'bank'")
 
-        if new_method == "bank" and not new_bank_id:
-            raise HTTPException(status_code=400, detail="Bank account is required for bank payment method")
-
-        # 3. Apply new deduction
         if new_method == "bank":
-            bank = db.query(BankAccount).filter(BankAccount.id == new_bank_id).with_for_update().first()
-            if not bank:
-                raise HTTPException(status_code=404, detail="Bank account not found")
-            bank.balance = round2(bank.balance) - new_amount
+            if "bank_account_id" in update_data:
+                new_bank_id = update_data["bank_account_id"]
+            else:
+                new_bank_id = old_bank_id
+            if not new_bank_id:
+                raise HTTPException(status_code=400, detail="Bank account is required for bank payment method")
         else:
-            cash = db.query(CashBalance).with_for_update().first()
-            if not cash:
-                cash = CashBalance(balance=Decimal('0.00'))
-                db.add(cash)
-                db.flush()
-            cash.balance = round2(cash.balance) - new_amount
+            new_bank_id = None
 
-        # 4. Update linked FinancialTransaction
+        # 3. Resolve and validate payment_date and month
+        new_payment_date = db_salary.payment_date
+        if "payment_date" in update_data and update_data["payment_date"] is not None:
+            raw_pd = update_data["payment_date"]
+            if isinstance(raw_pd, datetime):
+                new_payment_date = raw_pd
+            elif isinstance(raw_pd, str) and raw_pd.strip():
+                try:
+                    new_payment_date = datetime.strptime(raw_pd.strip()[:10], "%Y-%m-%d")
+                except Exception:
+                    raise HTTPException(status_code=400, detail="Invalid payment date format. Expected YYYY-MM-DD.")
+            else:
+                raise HTTPException(status_code=400, detail="Payment date cannot be empty")
+
+        if "month" in update_data and update_data["month"]:
+            month_str = str(update_data["month"]).strip()
+        elif "payment_date" in update_data and new_payment_date is not None:
+            month_str = new_payment_date.strftime("%B %Y")
+        else:
+            month_str = db_salary.month
+
+        # 4. Only adjust cash/bank balances if financial fields changed
+        financial_changed = (
+            new_amount != old_amount
+            or new_method != old_method
+            or new_bank_id != old_bank_id
+        )
+        if financial_changed:
+            # Revert old drawer / bank balance deduction
+            if old_method == "bank" and old_bank_id:
+                old_bank = db.query(BankAccount).filter(BankAccount.id == old_bank_id).with_for_update().first()
+                if old_bank:
+                    old_bank.balance = round2(old_bank.balance) + old_amount
+            else:
+                cash = db.query(CashBalance).with_for_update().first()
+                if cash:
+                    cash.balance = round2(cash.balance) + old_amount
+
+            # Apply new deduction
+            if new_method == "bank":
+                new_bank = db.query(BankAccount).filter(BankAccount.id == new_bank_id).with_for_update().first()
+                if not new_bank:
+                    raise HTTPException(status_code=404, detail="Bank account not found")
+                new_bank.balance = round2(new_bank.balance) - new_amount
+            else:
+                cash = db.query(CashBalance).with_for_update().first()
+                if not cash:
+                    cash = CashBalance(balance=Decimal('0.00'))
+                    db.add(cash)
+                    db.flush()
+                cash.balance = round2(cash.balance) - new_amount
+
+        # 5. Update Salary record fields
+        db_salary.employee_id = new_employee_id
+        db_salary.month = month_str
+        db_salary.amount = new_amount
+        db_salary.payment_date = new_payment_date
+        db_salary.payment_method = new_method
+        db_salary.bank_account_id = new_bank_id
+        if "notes" in update_data:
+            db_salary.notes = update_data["notes"]
+        if "status" in update_data and update_data["status"]:
+            db_salary.status = update_data["status"]
+
+        # 6. Update linked FinancialTransaction (never duplicate)
         ft = db.query(FinancialTransaction).filter(
             FinancialTransaction.reference_id == db_salary.id,
             FinancialTransaction.reference_type == "salary"
         ).first()
         emp_name = db_employee.name if db_employee else f"Employee #{db_salary.employee_id}"
-        month_str = salary.month or db_salary.month
         if ft:
             ft.amount = new_amount
             ft.account_type = new_method
-            ft.bank_account_id = new_bank_id if new_method == "bank" else None
+            ft.bank_account_id = new_bank_id
+            ft.date = new_payment_date
             ft.description = f"Salary payment to {emp_name} for {month_str}".strip()
-
-        # 5. Update Salary record fields
-        for key, value in update_data.items():
-            setattr(db_salary, key, value)
-        db_salary.amount = new_amount
-        db_salary.payment_method = new_method
-        db_salary.bank_account_id = new_bank_id if new_method == "bank" else None
+            ft.notes = db_salary.notes
 
         db.commit()
         db.refresh(db_salary)

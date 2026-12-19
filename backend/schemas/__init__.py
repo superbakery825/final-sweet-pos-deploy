@@ -1035,6 +1035,7 @@ class SalaryUpdate(BaseModel):
     employee_id: Optional[int] = Field(None, validation_alias=AliasChoices("employee_id", "employeeId"))
     month: Optional[str] = None
     amount: Optional[Decimal] = None
+    payment_date: Optional[Union[datetime, str]] = Field(None, validation_alias=AliasChoices("payment_date", "paymentDate"))
     payment_method: Optional[str] = Field(None, validation_alias=AliasChoices("payment_method", "paymentMethod"))
     bank_account_id: Optional[int] = Field(None, validation_alias=AliasChoices("bank_account_id", "bankAccountId"))
     notes: Optional[str] = None
