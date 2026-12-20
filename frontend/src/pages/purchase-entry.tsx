@@ -1384,10 +1384,11 @@ export default function PurchaseEntryPage() {
               <CardTitle className="text-base">{isReturnMode ? "Return Cart" : "Cart Details"}</CardTitle>
             </CardHeader>
             <CardContent className="flex min-h-0 flex-1 flex-col p-4 pt-0">
-              <div ref={purchaseCartScrollRef} className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+              <div ref={purchaseCartScrollRef} className="min-h-0 flex-1 overflow-auto overscroll-contain">
                 <table className="w-full text-sm">
                   <thead>
                     <tr className="bg-muted/50 border-b">
+                      <th className="text-center p-3 whitespace-nowrap">Quantity</th>
                       <th className="text-left p-3">Item</th>
                       <th className="text-center p-3">Quantity</th>
                       <th className="text-right p-3">Cost</th>
@@ -1403,6 +1404,9 @@ export default function PurchaseEntryPage() {
                       const s = item.totalQuantity % item.unitsInPrimary;
                       return (
                         <tr key={item.itemId} className="border-b last:border-0">
+                          <td className="p-3 text-center font-medium tabular-nums whitespace-nowrap">
+                            {item.totalQuantity}
+                          </td>
                           <td className="p-3 font-medium">{item.itemName}</td>
                           <td className="p-3 text-center">
                             <div className="flex flex-col items-center">
@@ -1471,7 +1475,7 @@ export default function PurchaseEntryPage() {
                     })}
                     {purchaseCart.length === 0 && (
                       <tr>
-                        <td colSpan={7} className="p-8 text-center text-muted-foreground">No items added yet</td>
+                        <td colSpan={8} className="p-8 text-center text-muted-foreground">No items added yet</td>
                       </tr>
                     )}
                   </tbody>

@@ -1501,10 +1501,11 @@ export default function Dashboard({ editSaleIdOverride = null, editReturnIdOverr
               <CardTitle className="text-base">{isReturnMode ? "Return Cart" : "Cart Details"}</CardTitle>
             </CardHeader>
             <CardContent className="flex min-h-0 flex-1 flex-col p-4 pt-0">
-              <div ref={cartScrollRef} className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+              <div ref={cartScrollRef} className="min-h-0 flex-1 overflow-auto overscroll-contain">
                 <table className="w-full text-sm">
                   <thead>
                     <tr className="border-b">
+                      <th className="text-center py-2 pr-3 whitespace-nowrap">Quantity</th>
                       <th className="text-left py-2">Item Name</th>
                       <th className="text-center py-2">Packing</th>
                       <th className="text-center py-2">Quantity</th>
@@ -1520,6 +1521,9 @@ export default function Dashboard({ editSaleIdOverride = null, editReturnIdOverr
                       const s = item.quantity > 0 ? item.quantity % item.unitsInPrimary : 0;
                       return (
                         <tr key={item.itemId} className={`border-b ${isReturn ? "bg-red-50 text-red-700" : "hover:bg-muted/50"}`}>
+                          <td className="py-2 pr-3 text-center font-medium tabular-nums whitespace-nowrap">
+                            {item.quantity}
+                          </td>
                           <td className="py-2">
                             <div className="font-medium">{item.itemName}</div>
                             {item.itemNameUrdu && (
@@ -1591,7 +1595,7 @@ export default function Dashboard({ editSaleIdOverride = null, editReturnIdOverr
                     })}
                     {cartItems.length === 0 && (
                       <tr>
-                        <td colSpan={6} className="py-8 text-center text-muted-foreground">Cart is empty</td>
+                        <td colSpan={7} className="py-8 text-center text-muted-foreground">Cart is empty</td>
                       </tr>
                     )}
                   </tbody>
