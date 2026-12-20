@@ -166,6 +166,7 @@ export default function PurchaseEntryPage() {
   const [selectedItem, setSelectedItem] = useState<any>(null);
   const [primaryQty, setPrimaryQty] = useState("0");
   const [secondaryQty, setSecondaryQty] = useState("1");
+  const [costPerUnit, setCostPerUnit] = useState("");
   const [reorderLevel, setReorderLevel] = useState("");
   const [expiryDate, setExpiryDate] = useState("");
   const [showPreviewDialog, setShowPreviewDialog] = useState(false);
@@ -187,6 +188,7 @@ export default function PurchaseEntryPage() {
 
   const primaryQtyRef = useRef<HTMLInputElement>(null);
   const secondaryQtyRef = useRef<HTMLInputElement>(null);
+  const costPerUnitRef = useRef<HTMLInputElement>(null);
   const addToCartBtnRef = useRef<HTMLButtonElement>(null);
   const itemSearchRef = useRef<HTMLInputElement>(null);
   const purchaseCartScrollRef = useRef<HTMLDivElement>(null);
@@ -443,6 +445,7 @@ export default function PurchaseEntryPage() {
     (option) => {
       setSelectedItem(option.raw);
       setSearchTerm(option.label);
+      setCostPerUnit(option.raw?.costPrice !== undefined && option.raw?.costPrice !== null ? String(option.raw.costPrice) : "0");
       setReorderLevel(option.raw?.reorderLevel?.toString() || option.raw?.reorder_level?.toString() || "");
       setExpiryDate(option.raw?.expiryDate ? String(option.raw.expiryDate).slice(0, 10) : (option.raw?.expiry_date ? String(option.raw.expiry_date).slice(0, 10) : ""));
       itemSearch.reset();
@@ -601,12 +604,15 @@ export default function PurchaseEntryPage() {
     const totalSecondaryUnits = r2(pQty * (selectedItem.unitsInPrimary || 1) + sQty);
     if (totalSecondaryUnits <= 0) return;
 
+    const parsedCost = parseFloat(costPerUnit);
+    const itemCost = !isNaN(parsedCost) && parsedCost >= 0 ? parsedCost : Number(selectedItem.costPrice) || 0;
+
     const targetId = Number(selectedItem.id);
     setPurchaseCart((prev) => {
       const existing = prev.find((i) => Number(i.itemId) === targetId);
       if (existing) {
         const newQty = r2(existing.totalQuantity + totalSecondaryUnits);
-        return prev.map((i) => (Number(i.itemId) === targetId ? { ...i, totalQuantity: newQty, total: r2(newQty * i.cost) } : i));
+        return prev.map((i) => (Number(i.itemId) === targetId ? { ...i, totalQuantity: newQty, cost: itemCost, total: r2(newQty * itemCost) } : i));
       }
       return [
         ...prev,
@@ -617,8 +623,8 @@ export default function PurchaseEntryPage() {
           primaryQty: pQty,
           secondaryQty: sQty,
           totalQuantity: totalSecondaryUnits,
-          cost: Number(selectedItem.costPrice),
-          total: r2(Number(selectedItem.costPrice) * totalSecondaryUnits),
+          cost: itemCost,
+          total: r2(itemCost * totalSecondaryUnits),
           primaryUnit: selectedItem.primaryUnit || "unit",
           secondaryUnit: selectedItem.secondaryUnit || "piece",
           unitsInPrimary: selectedItem.unitsInPrimary || 1,
@@ -632,6 +638,7 @@ export default function PurchaseEntryPage() {
     setSelectedItem(null);
     setPrimaryQty("0");
     setSecondaryQty("1");
+    setCostPerUnit("");
     setReorderLevel("");
     setExpiryDate("");
     // Auto-focus item search after adding to cart
@@ -1239,7 +1246,10 @@ export default function PurchaseEntryPage() {
                       placeholder="Search by name or scan barcode..."
                       value={selectedItem ? selectedItem.name : itemSearch.term}
                       onChange={(e) => {
-                        if (selectedItem) setSelectedItem(null);
+                        if (selectedItem) {
+                          setSelectedItem(null);
+                          setCostPerUnit("");
+                        }
                         setSearchTerm(e.target.value);
                         itemSearch.setTerm(e.target.value);
                         itemSearch.setOpen(true);
@@ -1261,6 +1271,7 @@ export default function PurchaseEntryPage() {
                         className="absolute right-1 top-1/2 -translate-y-1/2 h-6 w-6"
                         onClick={() => {
                           setSelectedItem(null);
+                          setCostPerUnit("");
                           setSearchTerm("");
                           itemSearch.reset();
                         }}
@@ -1278,6 +1289,7 @@ export default function PurchaseEntryPage() {
                             onClick={() => {
                               setSelectedItem(item.raw);
                               setSearchTerm(item.label);
+                              setCostPerUnit(item.raw?.costPrice !== undefined && item.raw?.costPrice !== null ? String(item.raw.costPrice) : "0");
                               setReorderLevel(item.raw?.reorderLevel?.toString() || item.raw?.reorder_level?.toString() || "");
                               setExpiryDate(item.raw?.expiryDate ? String(item.raw.expiryDate).slice(0, 10) : (item.raw?.expiry_date ? String(item.raw.expiry_date).slice(0, 10) : ""));
                               itemSearch.reset();
@@ -1315,15 +1327,16 @@ export default function PurchaseEntryPage() {
                   </Button>
                 </div>
 
-                <div className="flex gap-4 items-end">
-                  <div className="flex-1">
-                    <Label className="text-xs mb-1 block">Qty ({selectedItem?.primaryUnit || "Primary"})</Label>
+                <div className="grid grid-cols-2 gap-3 items-end sm:grid-cols-3 lg:grid-cols-[repeat(5,minmax(0,1fr))_auto]">
+                  <div className="min-w-0">
+                    <Label className="text-xs mb-1 block truncate">Qty ({selectedItem?.primaryUnit || "Primary"})</Label>
                     <Input
                       ref={primaryQtyRef}
                       type="number"
                       min="0"
                       value={primaryQty}
                       onChange={(e) => setPrimaryQty(e.target.value)}
+                      className="h-9 w-full"
                       onKeyDown={(e) => {
                         if (e.key === "Enter") {
                           e.preventDefault();
@@ -1334,36 +1347,58 @@ export default function PurchaseEntryPage() {
                       data-testid="input-primary-qty-purchase"
                     />
                   </div>
-                  <div className="flex-1">
-                    <Label className="text-xs mb-1 block">Qty ({selectedItem?.secondaryUnit || "Secondary"})</Label>
+                  <div className="min-w-0">
+                    <Label className="text-xs mb-1 block truncate">Qty ({selectedItem?.secondaryUnit || "Secondary"})</Label>
                     <Input
                       ref={secondaryQtyRef}
                       type="number"
                       min="0"
                       value={secondaryQty}
                       onChange={(e) => setSecondaryQty(e.target.value)}
+                      className="h-9 w-full"
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          costPerUnitRef.current?.focus();
+                          costPerUnitRef.current?.select();
+                        }
+                      }}
+                      data-testid="input-secondary-qty-purchase"
+                    />
+                  </div>
+                  <div className="min-w-0">
+                    <Label className="text-xs mb-1 block truncate">Cost/Unit</Label>
+                    <Input
+                      ref={costPerUnitRef}
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      value={costPerUnit}
+                      onChange={(e) => setCostPerUnit(e.target.value)}
+                      placeholder="Cost/Unit"
+                      className="h-9 w-full"
                       onKeyDown={(e) => {
                         if (e.key === "Enter") {
                           e.preventDefault();
                           addToCartBtnRef.current?.focus();
                         }
                       }}
-                      data-testid="input-secondary-qty-purchase"
+                      data-testid="input-cost-per-unit-purchase"
                     />
                   </div>
-                  <div className="flex-1">
-                    <Label className="text-xs mb-1 block">Reorder Level</Label>
-                    <Input type="number" min="0" value={reorderLevel} onChange={(e) => setReorderLevel(e.target.value)} placeholder="Min stock" />
+                  <div className="min-w-0">
+                    <Label className="text-xs mb-1 block truncate">Reorder Level</Label>
+                    <Input type="number" min="0" value={reorderLevel} onChange={(e) => setReorderLevel(e.target.value)} placeholder="Min stock" className="h-9 w-full" />
                   </div>
-                  <div className="flex-1">
-                    <Label className="text-xs mb-1 block">Expiry Date</Label>
-                    <Input type="date" value={expiryDate} onChange={(e) => setExpiryDate(e.target.value)} />
+                  <div className="min-w-0">
+                    <Label className="text-xs mb-1 block truncate">Expiry Date</Label>
+                    <Input type="date" value={expiryDate} onChange={(e) => setExpiryDate(e.target.value)} className="h-9 w-full" />
                   </div>
                   <Button
                     ref={addToCartBtnRef}
                     onClick={addToCart}
                     disabled={!selectedItem}
-                    className="h-9"
+                    className="h-9 shrink-0"
                     onKeyDown={(e) => {
                       if (e.key === "Enter" && selectedItem) {
                         e.preventDefault();
