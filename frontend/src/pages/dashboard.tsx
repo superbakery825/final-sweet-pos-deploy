@@ -122,6 +122,7 @@ export default function Dashboard({ editSaleIdOverride = null, editReturnIdOverr
   const [selectedBankId, setSelectedBankId] = useState<number | null>(null);
   const [selectedItem, setSelectedItem] = useState<Item | null>(null);
   const [customItemRate, setCustomItemRate] = useState<number | null>(null);
+  const [rateInput, setRateInput] = useState("");
   const [cashPaid, setCashPaid] = useState("0");
   const [bankPaid, setBankPaid] = useState("0");
   const [discount, setDiscount] = useState<string>("0");
@@ -166,6 +167,7 @@ export default function Dashboard({ editSaleIdOverride = null, editReturnIdOverr
 
   const primaryQtyRef = useRef<HTMLInputElement>(null);
   const secondaryQtyRef = useRef<HTMLInputElement>(null);
+  const rateInputRef = useRef<HTMLInputElement>(null);
   const addToCartBtnRef = useRef<HTMLButtonElement>(null);
   const itemSearchRef = useRef<HTMLInputElement>(null);
 
@@ -482,6 +484,7 @@ export default function Dashboard({ editSaleIdOverride = null, editReturnIdOverr
     setSearchTerm("");
     setSelectedItem(null);
     setCustomItemRate(null);
+    setRateInput("");
     setPrimaryQty("0");
     setSecondaryQty("1");
     setSelectedPartyId(null);
@@ -705,11 +708,14 @@ export default function Dashboard({ editSaleIdOverride = null, editReturnIdOverr
   const selectItem = (item: Item) => {
     setSelectedItem(item);
     const prevRate = lastSalePrices[item.id];
+    const effectiveRate = getEffectiveRate(item, selectedPartyId);
     // In Return Mode, automatically default to the customer's previous purchased rate if available
     if (isReturnMode && prevRate !== null && prevRate !== undefined) {
       setCustomItemRate(prevRate);
+      setRateInput(String(prevRate));
     } else {
       setCustomItemRate(null);
+      setRateInput(String(effectiveRate));
     }
     setSearchTerm(item.name);
     setTimeout(() => {
@@ -768,6 +774,7 @@ export default function Dashboard({ editSaleIdOverride = null, editReturnIdOverr
     setSearchTerm("");
     setSelectedItem(null);
     setCustomItemRate(null);
+    setRateInput("");
     setPrimaryQty("0");
     setSecondaryQty("1");
     // Auto-focus item search after adding to cart
@@ -1314,6 +1321,7 @@ export default function Dashboard({ editSaleIdOverride = null, editReturnIdOverr
                             className="h-6 px-2 text-xs font-semibold text-blue-800 bg-blue-100 hover:bg-blue-200 border border-blue-300 rounded cursor-pointer"
                             onClick={() => {
                               setCustomItemRate(prevRate);
+                              setRateInput(String(prevRate));
                               updateCartRate(selectedItem.id, prevRate);
                             }}
                             title="Click to apply previous rate for this item"
@@ -1329,6 +1337,7 @@ export default function Dashboard({ editSaleIdOverride = null, editReturnIdOverr
                             className="h-6 px-2 text-xs font-medium text-muted-foreground hover:text-foreground hover:bg-muted border rounded cursor-pointer"
                             onClick={() => {
                               setCustomItemRate(saleRate);
+                              setRateInput(String(saleRate));
                               updateCartRate(selectedItem.id, saleRate);
                             }}
                             title="Switch to Real Price instead of Previous Rate"
@@ -1355,7 +1364,11 @@ export default function Dashboard({ editSaleIdOverride = null, editReturnIdOverr
                       value={searchTerm}
                       onChange={(e) => {
                         setSearchTerm(e.target.value);
-                        if (selectedItem) setSelectedItem(null);
+                        if (selectedItem) {
+                          setSelectedItem(null);
+                          setCustomItemRate(null);
+                          setRateInput("");
+                        }
                         setActiveItemIndex(0);
                       }}
                       onKeyDown={(e) => {
@@ -1437,9 +1450,9 @@ export default function Dashboard({ editSaleIdOverride = null, editReturnIdOverr
                   </Button>
                 </div>
                 
-                <div className="flex gap-3 items-end">
-                  <div className="flex-1">
-                    <Label className="text-xs mb-1 block">Qty ({selectedItem?.primaryUnit || 'Primary'})</Label>
+                <div className="grid grid-cols-2 gap-3 items-end sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_auto]">
+                  <div className="min-w-0">
+                    <Label className="text-xs mb-1 block truncate">Qty ({selectedItem?.primaryUnit || 'Primary'})</Label>
                     <Input
                       ref={primaryQtyRef}
                       type="number"
@@ -1447,6 +1460,7 @@ export default function Dashboard({ editSaleIdOverride = null, editReturnIdOverr
                       value={primaryQty}
                       onChange={(e) => setPrimaryQty(e.target.value)}
                       placeholder="Primary"
+                      className="h-9 w-full"
                       onKeyDown={(e) => {
                         if (e.key === "Enter") {
                           e.preventDefault();
@@ -1457,8 +1471,8 @@ export default function Dashboard({ editSaleIdOverride = null, editReturnIdOverr
                       data-testid="input-primary-qty"
                     />
                   </div>
-                  <div className="flex-1">
-                    <Label className="text-xs mb-1 block">Qty ({selectedItem?.secondaryUnit || 'Secondary'})</Label>
+                  <div className="min-w-0">
+                    <Label className="text-xs mb-1 block truncate">Qty ({selectedItem?.secondaryUnit || 'Secondary'})</Label>
                     <Input
                       ref={secondaryQtyRef}
                       type="number"
@@ -1467,20 +1481,53 @@ export default function Dashboard({ editSaleIdOverride = null, editReturnIdOverr
                       value={secondaryQty}
                       onChange={(e) => setSecondaryQty(e.target.value)}
                       placeholder="Secondary"
+                      className="h-9 w-full"
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          rateInputRef.current?.focus();
+                          rateInputRef.current?.select();
+                        }
+                      }}
+                      data-testid="input-secondary-qty"
+                    />
+                  </div>
+                  <div className="min-w-0">
+                    <Label className="text-xs mb-1 block truncate">Rate (Rs.)</Label>
+                    <Input
+                      ref={rateInputRef}
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      value={rateInput}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setRateInput(val);
+                        if (val.trim() === "") {
+                          setCustomItemRate(0);
+                        } else {
+                          const parsed = parseFloat(val);
+                          if (!isNaN(parsed)) {
+                            setCustomItemRate(parsed);
+                          }
+                        }
+                      }}
+                      placeholder="Rate"
+                      className="h-9 w-full"
                       onKeyDown={(e) => {
                         if (e.key === "Enter") {
                           e.preventDefault();
                           addToCartBtnRef.current?.focus();
                         }
                       }}
-                      data-testid="input-secondary-qty"
+                      data-testid="input-item-rate"
                     />
                   </div>
                   <Button
                     ref={addToCartBtnRef}
                     onClick={addToCart}
                     disabled={!selectedItem}
-                    className="h-9"
+                    className="h-9 shrink-0"
                     onKeyDown={(e) => {
                       if (e.key === "Enter" && selectedItem) {
                         e.preventDefault();
