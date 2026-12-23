@@ -225,19 +225,21 @@ def create_sale(
             effective_paid = paid_amount
             cash_paid = raw_cash_paid
 
-        current_now = datetime.now()
+        current_now = datetime.now().astimezone()
         sale_datetime = current_now
         if sale.date:
             if isinstance(sale.date, datetime):
-                if sale.date.date() == current_now.date() and sale.date.hour == 0 and sale.date.minute == 0 and sale.date.second == 0:
-                    sale_datetime = current_now
+                if sale.date.hour == 0 and sale.date.minute == 0 and sale.date.second == 0:
+                    sale_datetime = datetime.combine(sale.date.date(), current_now.timetz())
+                elif sale.date.tzinfo is None:
+                    sale_datetime = sale.date.replace(tzinfo=current_now.tzinfo)
                 else:
                     sale_datetime = sale.date
             elif isinstance(sale.date, date):
                 if sale.date == current_now.date():
                     sale_datetime = current_now
                 else:
-                    sale_datetime = datetime.combine(sale.date, current_now.time())
+                    sale_datetime = datetime.combine(sale.date, current_now.timetz())
 
         discount_val = round2(sale.discount or 0)
         net_sale_total = max(Decimal('0'), total_amount - discount_val)
@@ -1778,19 +1780,21 @@ def create_purchase(
             if not customer:
                 raise HTTPException(status_code=400, detail="Customer not found")
 
-        current_now = datetime.now()
+        current_now = datetime.now().astimezone()
         purchase_datetime = current_now
         if purchase.date:
             if isinstance(purchase.date, datetime):
-                if purchase.date.date() == current_now.date() and purchase.date.hour == 0 and purchase.date.minute == 0 and purchase.date.second == 0:
-                    purchase_datetime = current_now
+                if purchase.date.hour == 0 and purchase.date.minute == 0 and purchase.date.second == 0:
+                    purchase_datetime = datetime.combine(purchase.date.date(), current_now.timetz())
+                elif purchase.date.tzinfo is None:
+                    purchase_datetime = purchase.date.replace(tzinfo=current_now.tzinfo)
                 else:
                     purchase_datetime = purchase.date
             elif isinstance(purchase.date, date):
                 if purchase.date == current_now.date():
                     purchase_datetime = current_now
                 else:
-                    purchase_datetime = datetime.combine(purchase.date, current_now.time())
+                    purchase_datetime = datetime.combine(purchase.date, current_now.timetz())
 
         discount_purch = round2(purchase.discount or 0)
         net_purch_total = max(Decimal('0'), total_amount - discount_purch)
@@ -2116,7 +2120,15 @@ def update_purchase(purchase_id: int, data: Dict[str, Any], db: Session = Depend
                 date_val = data.get("date")
                 if isinstance(date_val, str):
                     clean_date_str = date_val.replace("Z", "+00:00")
-                    db_purchase.date = datetime.fromisoformat(clean_date_str)
+                    parsed_dt = datetime.fromisoformat(clean_date_str)
+                    local_now = datetime.now().astimezone()
+                    if len(clean_date_str) <= 10 or (parsed_dt.hour == 0 and parsed_dt.minute == 0 and parsed_dt.second == 0):
+                        base_time = db_purchase.date.timetz() if db_purchase.date and db_purchase.date.tzinfo else local_now.timetz()
+                        db_purchase.date = datetime.combine(parsed_dt.date(), base_time)
+                    elif parsed_dt.tzinfo is None:
+                        db_purchase.date = parsed_dt.replace(tzinfo=local_now.tzinfo)
+                    else:
+                        db_purchase.date = parsed_dt
                 elif hasattr(date_val, "isoformat"):
                     db_purchase.date = date_val
             except Exception as e:
