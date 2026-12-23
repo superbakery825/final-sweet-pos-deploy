@@ -79,6 +79,7 @@ export default function OrderSheetPage() {
   const [pdfOpen, setPdfOpen] = useState(false);
   const [previewTitle, setPreviewTitle] = useState("Order Preview");
   const [previewReceiptNo, setPreviewReceiptNo] = useState("");
+  const [previewNotes, setPreviewNotes] = useState("");
   const [previewItems, setPreviewItems] = useState<Array<{ sr: number; itemId: number; itemName: string; requiredQty: number; primaryUnit: string }>>([]);
   const printFrameRef = useRef<HTMLIFrameElement>(null);
 
@@ -248,6 +249,7 @@ export default function OrderSheetPage() {
   const handleViewCurrentOrder = () => {
     setPreviewTitle(editingSavedOrderId ? `Order Sheet (${currentReceiptNo})` : "Order Sheet");
     setPreviewReceiptNo(currentReceiptNo);
+    setPreviewNotes(orderNotes.trim());
     setPreviewItems(currentOrderedItems);
     setPdfOpen(true);
   };
@@ -256,6 +258,7 @@ export default function OrderSheetPage() {
     const receiptNo = order.orderNumber || order.order_number || `ORD-${String(order.id).padStart(4, "0")}`;
     setPreviewTitle(`Order Sheet - ${receiptNo}`);
     setPreviewReceiptNo(receiptNo);
+    setPreviewNotes((order.notes || "").trim());
     const items = (order.items || []).map((it, idx) => ({
       sr: idx + 1,
       itemId: it.itemId || (it as any).item_id,
@@ -287,7 +290,8 @@ export default function OrderSheetPage() {
     const lines = previewItems.map(
       (it) => `${it.sr}. ${it.itemName} = ${it.requiredQty} ${it.primaryUnit}`
     );
-    const text = `${headerParts.join("\n")}\n\n${lines.join("\n")}`;
+    const notesBlock = previewNotes ? `\n\n*Notes:* ${previewNotes}` : "";
+    const text = `${headerParts.join("\n")}\n\n${lines.join("\n")}${notesBlock}`;
     const url = `https://wa.me/?text=${encodeURIComponent(text)}`;
     window.open(url, "_blank");
   };
@@ -327,6 +331,8 @@ export default function OrderSheetPage() {
     table { width: 100%; border-collapse: collapse; font-size: 13px; }
     th { background: #f3f4f6; padding: 8px; border: 1px solid #ddd; text-align: left; font-size: 12px; }
     .footer { text-align: center; margin-top: 24px; font-size: 11px; color: #888; border-top: 1px solid #eee; padding-top: 8px; }
+    .notes-box { margin-top: 14px; padding: 10px 12px; border: 1px solid #ddd; background: #f9fafb; border-radius: 4px; font-size: 12px; color: #222; }
+    .notes-box strong { display: block; margin-bottom: 4px; color: #111; }
     @media print {
       body { margin: 0; }
       @page { size: A4 portrait; margin: 15mm; }
@@ -355,12 +361,13 @@ export default function OrderSheetPage() {
       ${rows}
     </tbody>
   </table>
+  ${previewNotes ? `<div class="notes-box"><strong>Notes:</strong>${esc(previewNotes).replace(/\n/g, "<br>")}</div>` : ""}
   <div class="footer">
     <p>Software by Noraiz 0304-7991150</p>
   </div>
 </body>
 </html>`;
-  }, [previewItems, previewTitle, previewReceiptNo, companyName, companyAddress, companyPhone, startDate, endDate]);
+  }, [previewItems, previewTitle, previewReceiptNo, previewNotes, companyName, companyAddress, companyPhone, startDate, endDate]);
 
   return (
     <div className="p-6 space-y-6">
