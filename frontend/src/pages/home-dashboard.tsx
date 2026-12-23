@@ -153,7 +153,11 @@ export default function HomeDashboard() {
   const purchaseRows = purchases.filter((row) => row._entryType !== "purchase_return");
   const purchaseReturns = purchases.filter((row) => row._entryType === "purchase_return");
   const expenseTotal = expenses.reduce((sum, expense) => sum + Number(expense.amount || 0), 0);
-  const lowStockItems = items.filter((item) => Number(item.reorderLevel || 0) > 0 && Number(item.stock || 0) <= Number(item.reorderLevel || 0));
+  const lowStockItems = items.filter((item) => {
+    const stock = Number(item.stock || 0);
+    const reorderLevel = Number(item.reorderLevel || 0);
+    return (reorderLevel > 0 && stock <= reorderLevel) || stock < 0;
+  });
   const expiringItems = items.filter((item) => {
     if (!item.expiryDate) return false;
     const expiry = new Date(`${item.expiryDate}T00:00:00`);

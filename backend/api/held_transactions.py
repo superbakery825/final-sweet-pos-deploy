@@ -15,6 +15,25 @@ def round2(value):
         return Decimal('0.00')
     return Decimal(str(value)).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
 
+def _compute_cart_total(cart_data: Any) -> Decimal:
+    try:
+        items = json.loads(cart_data) if isinstance(cart_data, str) else cart_data
+        if not isinstance(items, list):
+            return Decimal('0.00')
+        total = Decimal('0.00')
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            if item.get("total") is not None:
+                total += round2(item.get("total"))
+            else:
+                qty = Decimal(str(item.get("quantity") or 0))
+                price = Decimal(str(item.get("price") or item.get("unitPrice") or item.get("unit_price") or 0))
+                total += round2(qty * price)
+        return round2(total)
+    except Exception:
+        return Decimal('0.00')
+
 # ==========================================
 # 1. Held Sales
 # ==========================================
@@ -34,6 +53,8 @@ def get_held_sales(db: Session = Depends(get_db)):
             v = db.query(models.Vendor).filter(models.Vendor.id == h.vendor_id).first()
             if v:
                 vend = {"id": v.id, "name": v.name, "contact": v.contact}
+
+        effective_total = float(h.total_amount) if h.total_amount and float(h.total_amount) > 0 else float(_compute_cart_total(h.cart_data))
 
         result.append({
             "id": h.id,
@@ -55,8 +76,8 @@ def get_held_sales(db: Session = Depends(get_db)):
             "return_notes": h.return_notes or "",
             "cartData": h.cart_data,
             "cart_data": h.cart_data,
-            "totalAmount": float(h.total_amount),
-            "total_amount": float(h.total_amount),
+            "totalAmount": effective_total,
+            "total_amount": effective_total,
             "discount": float(h.discount or 0),
             "createdAt": h.created_at.isoformat() if h.created_at else None,
             "created_at": h.created_at.isoformat() if h.created_at else None,
@@ -77,6 +98,9 @@ def create_held_sale(data: Dict[str, Any], db: Session = Depends(get_db)):
     elif isinstance(cart_data, (list, dict)):
         cart_data = json.dumps(cart_data)
 
+    raw_total = data.get("totalAmount") if data.get("totalAmount") is not None else data.get("total_amount")
+    computed_total = round2(raw_total) if raw_total is not None and Decimal(str(raw_total)) > 0 else _compute_cart_total(cart_data)
+
     held = models.HeldSale(
         customer_id=data.get("customerId") or data.get("customer_id"),
         vendor_id=data.get("vendorId") or data.get("vendor_id"),
@@ -87,7 +111,7 @@ def create_held_sale(data: Dict[str, Any], db: Session = Depends(get_db)):
         is_return_mode=bool(data.get("isReturnMode") or data.get("is_return_mode")),
         return_notes=data.get("returnNotes") or data.get("return_notes"),
         cart_data=str(cart_data),
-        total_amount=round2(data.get("totalAmount") or data.get("total_amount") or 0),
+        total_amount=computed_total,
         discount=round2(data.get("discount") or 0)
     )
     db.add(held)

@@ -608,6 +608,7 @@ export default function Dashboard({ editSaleIdOverride = null, editReturnIdOverr
       discount: discountNum,
       isReturnMode,
       returnNotes: returnNotes.trim() || null,
+      totalAmount: r2(totalAmount),
       cartItems,
     });
   };
