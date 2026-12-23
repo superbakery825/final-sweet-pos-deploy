@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { useQuery, useMutation } from "@tanstack/react-query";
+import { useState, useEffect } from "react";
+import { useQuery, useMutation, keepPreviousData } from "@tanstack/react-query";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow, TableFooter } from "@/components/ui/table";
 import { Input } from "@/components/ui/input";
@@ -20,7 +20,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { format } from "date-fns";
-import { Wallet, Building2, ArrowRightLeft, FileText, Plus, Minus, Pencil, Trash2, BookOpen } from "lucide-react";
+import { Wallet, Building2, ArrowRightLeft, FileText, Plus, Minus, Pencil, Trash2, BookOpen, ChevronLeft, ChevronRight } from "lucide-react";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { type BankAccount } from "@shared/schema";
@@ -30,7 +30,13 @@ export default function BankAccountsPage() {
   const [startDate, setStartDate] = useState(format(new Date(), 'yyyy-MM-01'));
   const [endDate, setEndDate] = useState(format(new Date(), 'yyyy-MM-dd'));
   const [selectedAccount, setSelectedAccount] = useState<string>("cash");
+  const [statementPage, setStatementPage] = useState(1);
+  const statementPageSize = 50;
   const { toast } = useToast();
+
+  useEffect(() => {
+    setStatementPage(1);
+  }, [selectedAccount, startDate, endDate]);
 
   const [fromType, setFromType] = useState<string>("cash");
   const [fromBankId, setFromBankId] = useState<string>("");
@@ -123,8 +129,9 @@ export default function BankAccountsPage() {
     queryFn: () => fetch("/api/finance/overview").then(async (r) => { if (!r.ok) return []; return r.json(); }),
   });
 
-  const statementQueryParams = `?bankAccountId=${selectedAccount}&startDate=${startDate}&endDate=${endDate}`;
-  const { data: statementResponse, isLoading: isLoadingStatement } = useQuery<{
+  const statementOffset = (statementPage - 1) * statementPageSize;
+  const statementQueryParams = `?bankAccountId=${selectedAccount}&startDate=${startDate}&endDate=${endDate}&limit=${statementPageSize}&offset=${statementOffset}`;
+  const { data: statementResponse, isLoading: isLoadingStatement, isFetching: isFetchingStatement } = useQuery<{
     items: any[];
     total: number;
     accountBalance: number;
@@ -133,7 +140,8 @@ export default function BankAccountsPage() {
     periodCredit: number;
     periodDebit: number;
   }>({
-    queryKey: ["/api/finance/statement", selectedAccount, startDate, endDate],
+    queryKey: ["/api/finance/statement", selectedAccount, startDate, endDate, statementPage, statementPageSize],
+    placeholderData: keepPreviousData,
     queryFn: () =>
       fetch(`/api/finance/statement${statementQueryParams}`).then(async (r) => {
         if (!r.ok) return { items: [], total: 0, accountBalance: 0, accountName: "", accountNumber: null, periodCredit: 0, periodDebit: 0 };
@@ -154,6 +162,10 @@ export default function BankAccountsPage() {
   });
 
   const statement = statementResponse?.items || [];
+  const statementTotal = statementResponse?.total || 0;
+  const statementTotalPages = Math.max(1, Math.ceil(statementTotal / statementPageSize));
+  const statementStartIndex = statementTotal === 0 ? 0 : (statementPage - 1) * statementPageSize + 1;
+  const statementEndIndex = Math.min(statementPage * statementPageSize, statementTotal);
 
   const { data: recentTransfers = [], isLoading: isLoadingTransfers } = useQuery<any[]>({
     queryKey: ["/api/finance/transfers"],
@@ -781,6 +793,38 @@ export default function BankAccountsPage() {
                   </TableFooter>
                 )}
               </Table>
+              <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-4 border-t mt-4 text-xs text-muted-foreground">
+                <div>
+                  Showing <span className="font-medium text-foreground">{statementStartIndex}</span>–
+                  <span className="font-medium text-foreground">{statementEndIndex}</span> of{" "}
+                  <span className="font-medium text-foreground">{statementTotal}</span> transactions
+                </div>
+                <div className="flex items-center gap-2">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="h-8 px-2.5 text-xs"
+                    onClick={() => setStatementPage((p) => Math.max(1, p - 1))}
+                    disabled={statementPage <= 1 || isFetchingStatement}
+                    data-testid="button-statement-prev"
+                  >
+                    <ChevronLeft className="h-4 w-4 mr-1" /> Previous
+                  </Button>
+                  <span className="px-2 font-medium text-foreground">
+                    Page {statementPage} of {statementTotalPages}
+                  </span>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="h-8 px-2.5 text-xs"
+                    onClick={() => setStatementPage((p) => Math.min(statementTotalPages, p + 1))}
+                    disabled={statementPage >= statementTotalPages || isFetchingStatement}
+                    data-testid="button-statement-next"
+                  >
+                    Next <ChevronRight className="h-4 w-4 ml-1" />
+                  </Button>
+                </div>
+              </div>
             </CardContent>
           </Card>
         </TabsContent>
