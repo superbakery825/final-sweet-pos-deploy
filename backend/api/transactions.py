@@ -664,10 +664,11 @@ def get_last_sale_prices_bulk(
     return {"prices": prices, "details": details}
 
 def _parse_date_range(start_str: Optional[str], end_str: Optional[str]):
-    now_local = datetime.now()
+    now_local = datetime.now().astimezone()
+    local_tz = now_local.tzinfo
     if start_str:
         try:
-            start_val = datetime.strptime(str(start_str)[:10], "%Y-%m-%d").replace(hour=0, minute=0, second=0, microsecond=0)
+            start_val = datetime.strptime(str(start_str)[:10], "%Y-%m-%d").replace(hour=0, minute=0, second=0, microsecond=0, tzinfo=local_tz)
         except Exception:
             start_val = (now_local - timedelta(days=30)).replace(hour=0, minute=0, second=0, microsecond=0)
     else:
@@ -675,7 +676,7 @@ def _parse_date_range(start_str: Optional[str], end_str: Optional[str]):
 
     if end_str:
         try:
-            end_val = datetime.strptime(str(end_str)[:10], "%Y-%m-%d").replace(hour=23, minute=59, second=59, microsecond=999999)
+            end_val = datetime.strptime(str(end_str)[:10], "%Y-%m-%d").replace(hour=23, minute=59, second=59, microsecond=999999, tzinfo=local_tz)
         except Exception:
             end_val = now_local.replace(hour=23, minute=59, second=59, microsecond=999999)
     else:
