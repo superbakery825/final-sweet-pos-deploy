@@ -369,6 +369,11 @@ export default function Dashboard({ editSaleIdOverride = null, editReturnIdOverr
     const isVendor = receipt.partyType === "vendor";
     const resolvedName = receipt.customer?.name || receipt.customCustomerName || (isVendor ? "Walk-in Vendor" : "Walk-in");
     const hasAccountLedger = Boolean(receipt.customer && (previousBalance !== 0 || (net - received) !== 0));
+    const now = new Date();
+    const [sy, sm, sd] = (saleDate || "").split("-").map(Number);
+    const receiptDate = sy && sm && sd
+      ? new Date(sy, sm - 1, sd, now.getHours(), now.getMinutes(), now.getSeconds())
+      : now;
     return {
       companyName: companySettings?.companyName || (companySettings as any)?.company_name || "SUPER BAKERY",
       address: companySettings?.address,
@@ -376,7 +381,7 @@ export default function Dashboard({ editSaleIdOverride = null, editReturnIdOverr
       phone2: companySettings?.phone2,
       receiptSettings: companySettings,
       receiptNo: savedId ? String(savedId) : receipt.receiptNumber || "SALE",
-      date: new Date(),
+      date: receiptDate,
       customerName: resolvedName,
       customerPhone: isVendor ? receipt.customer?.contact : receipt.customer?.phone,
       partyAddress: receipt.customer?.address,

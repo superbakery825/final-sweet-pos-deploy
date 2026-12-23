@@ -817,6 +817,12 @@ export default function PurchaseEntryPage() {
     const selectedBank = bankAccounts.find((b: any) => b.id === (bankPaidNum > 0 ? resolvedBankId : selectedBankId));
 
     const discountNum = Math.max(0, r2(parseFloat(discount) || 0));
+    const now = new Date();
+    const [py, pm, pd] = (purchaseDate || "").split("-").map(Number);
+    const receiptDate = py && pm && pd
+      ? new Date(py, pm - 1, pd, now.getHours(), now.getMinutes(), now.getSeconds())
+      : now;
+
     purchaseReceiptRef.current = {
       vendor: selectedParty,
       partyType: selectedPartyType,
@@ -826,7 +832,7 @@ export default function PurchaseEntryPage() {
       cashPaid: cashPaidNum,
       bankPaid: bankPaidNum,
       bankName: selectedBank?.bankName,
-      date: new Date(purchaseDate),
+      date: receiptDate,
     };
     const purchaseData: any = {
       totalAmount,
