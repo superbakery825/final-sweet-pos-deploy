@@ -876,7 +876,7 @@ export default function Dashboard({ editSaleIdOverride = null, editReturnIdOverr
     };
     
     const saleData: any = {
-      paymentMethod: effectiveBankPaid > 0 && appliedCashPaid > 0 ? 'split' : (effectiveBankPaid > 0 ? 'bank' : 'cash'),
+      paymentMethod: effectiveBankPaid > 0 && appliedCashPaid > 0 ? 'split' : (effectiveBankPaid > 0 ? 'bank' : (appliedCashPaid > 0 ? 'cash' : 'unpaid')),
       bankAccountId: effectiveBankPaid > 0 ? resolvedBankId : null,
       date: saleDate,
       totalAmount: r2(Number(totalAmount)),

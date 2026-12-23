@@ -411,6 +411,7 @@ export default function SaleHistoryPage() {
       cashPaid: editCashPaidNum,
       bankPaid: editBankPaidNum,
       bankAccountId: editBankId,
+      paymentMethod: editBankPaidNum > 0 && editCashPaidNum > 0 ? "split" : editBankPaidNum > 0 ? "bank" : editCashPaidNum > 0 ? "cash" : "unpaid",
       customerId: editCustomerId
     });
   };
@@ -651,8 +652,9 @@ export default function SaleHistoryPage() {
                 const paymentMethod = (sale.paymentMethod || sale.payment_method || "cash").toLowerCase();
                 const matchedBank = sale.bankAccount || sale.bank_account || bankAccounts.find((b: any) => b.id === (sale.bankAccountId || sale.bank_account_id));
                 const bankName = matchedBank?.bankName || matchedBank?.bank_name || matchedBank?.name || "Bank";
-                const isSplit = paymentMethod === "split" || (bankPaid > 0 && cashPaid > 0);
-                const isBankOnly = !isSplit && (paymentMethod === "bank" || bankPaid > 0);
+                const isUnpaid = paid <= 0 || paymentMethod === "unpaid";
+                const isSplit = !isUnpaid && (paymentMethod === "split" || (bankPaid > 0 && cashPaid > 0));
+                const isBankOnly = !isUnpaid && !isSplit && (paymentMethod === "bank" || bankPaid > 0);
                 const rowKey = `${sale._entryType || 'sale'}-${sale.id}`;
                 const isExpanded = Boolean(expandedSaleIds[rowKey]);
                 const saleItems = sale.items || [];
@@ -701,6 +703,10 @@ export default function SaleHistoryPage() {
                       ) : isSplit ? (
                         <span className="px-2 py-1 rounded text-xs bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-300 font-medium whitespace-nowrap">
                           Cash+{bankName}
+                        </span>
+                      ) : isUnpaid ? (
+                        <span className="px-2 py-1 rounded text-xs bg-orange-100 text-orange-700 dark:bg-orange-900/30 dark:text-orange-300 font-medium">
+                          Unpaid
                         </span>
                       ) : (
                         <span className={`px-2 py-1 rounded text-xs ${isBankOnly ? 'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300' : 'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-300'}`}>
@@ -794,11 +800,13 @@ export default function SaleHistoryPage() {
                           {/* Line separator between products and payment */}
                           <div className="border-t border-border/60 pt-2 text-muted-foreground font-mono">
                             <span className="font-semibold text-foreground">Payment</span>: {
-                              isSplit
-                                ? `Cash+${bankName}`
-                                : isBankOnly
-                                  ? bankName
-                                  : "Cash"
+                              isUnpaid
+                                ? "Unpaid"
+                                : isSplit
+                                  ? `Cash+${bankName}`
+                                  : isBankOnly
+                                    ? bankName
+                                    : "Cash"
                             }
                           </div>
                         </div>

@@ -834,6 +834,7 @@ export default function PurchaseEntryPage() {
       paidAmount: totalPaid,
       bankPaid: bankPaidNum,
       bankAccountId: bankPaidNum > 0 ? resolvedBankId : null,
+      paymentMethod: bankPaidNum > 0 && cashPaidNum > 0 ? "split" : bankPaidNum > 0 ? "bank" : cashPaidNum > 0 ? "cash" : "unpaid",
       items: purchaseCart.map((i) => ({
         itemId: i.itemId,
         quantity: i.totalQuantity,

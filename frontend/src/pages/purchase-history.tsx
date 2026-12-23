@@ -626,8 +626,9 @@ export default function PurchaseHistoryPage() {
                     const paymentMethod = (purchase.paymentMethod || purchase.payment_method || (purchase.bankAccountId ? "bank" : "cash")).toLowerCase();
                     const matchedBank = purchase.bankAccount || purchase.bank_account || bankAccounts.find((b: any) => b.id === (purchase.bankAccountId || purchase.bank_account_id));
                     const bankName = matchedBank?.bankName || matchedBank?.bank_name || matchedBank?.name || "Bank";
-                    const isSplit = paymentMethod === "split" || (bankPaid > 0 && cashPaid > 0);
-                    const isBankOnly = !isSplit && (paymentMethod === "bank" || bankPaid > 0);
+                    const isUnpaid = paidAmt <= 0 || paymentMethod === "unpaid";
+                    const isSplit = !isUnpaid && (paymentMethod === "split" || (bankPaid > 0 && cashPaid > 0));
+                    const isBankOnly = !isUnpaid && !isSplit && (paymentMethod === "bank" || bankPaid > 0);
                     const rowKey = `${purchase._entryType || 'purchase'}-${purchase.id}`;
                     const isExpanded = Boolean(expandedPurchaseIds[rowKey]);
                     const purchaseItems = purchase.items || [];
@@ -676,6 +677,10 @@ export default function PurchaseHistoryPage() {
                             ) : isSplit ? (
                               <span className="inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-300 whitespace-nowrap">
                                 Cash+{bankName}
+                              </span>
+                            ) : isUnpaid ? (
+                              <span className="inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium bg-orange-100 text-orange-700 dark:bg-orange-900/30 dark:text-orange-300">
+                                Unpaid
                               </span>
                             ) : (
                               <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ${isBankOnly ? 'bg-blue-50 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300' : 'bg-green-50 text-green-700 dark:bg-green-900/30 dark:text-green-300'}`}>
@@ -774,11 +779,13 @@ export default function PurchaseHistoryPage() {
                                 {/* Line separator between products and payment */}
                                 <div className="border-t border-border/60 pt-2 text-muted-foreground font-mono">
                                   <span className="font-semibold text-foreground">Payment</span>: {
-                                    isSplit
-                                      ? `Cash+${bankName}`
-                                      : isBankOnly
-                                        ? bankName
-                                        : "Cash"
+                                    isUnpaid
+                                      ? "Unpaid"
+                                      : isSplit
+                                        ? `Cash+${bankName}`
+                                        : isBankOnly
+                                          ? bankName
+                                          : "Cash"
                                   }
                                 </div>
                               </div>
@@ -891,7 +898,13 @@ export default function PurchaseHistoryPage() {
                 </div>
                 <div>
                   <span className="text-muted-foreground">Payment:</span>
-                  <div className="font-medium">{viewPurchase.bankAccountId ? "Bank" : "Cash"}</div>
+                  <div className="font-medium">
+                    {Number(viewPurchase.paidAmount ?? viewPurchase.paid_amount ?? 0) <= 0
+                      ? "Unpaid"
+                      : viewPurchase.bankAccountId
+                        ? "Bank"
+                        : "Cash"}
+                  </div>
                 </div>
                 <div>
                   <span className="text-muted-foreground">Status:</span>
