@@ -5,10 +5,20 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { api } from "@shared/routes";
 import { queryClient } from "@/lib/queryClient";
-import { Plus, Pencil, Truck, FileText, Download, Search, BookOpen, ChevronLeft, ChevronRight } from "lucide-react";
+import { Plus, Pencil, Trash2, Truck, FileText, Download, Search, BookOpen, ChevronLeft, ChevronRight } from "lucide-react";
 import { format } from "date-fns";
 import { useToast } from "@/hooks/use-toast";
 import jsPDF from "jspdf";
@@ -19,6 +29,7 @@ export default function VendorsPage() {
   const [showVendorDialog, setShowVendorDialog] = useState(false);
   const [vendorForm, setVendorForm] = useState({ name: "", contact: "", address: "", distributorName: "", pendingBalance: "0" });
   const [editingVendorId, setEditingVendorId] = useState<number | null>(null);
+  const [deletingVendor, setDeletingVendor] = useState<any>(null);
 
   const [searchQuery, setSearchQuery] = useState("");
 
@@ -291,6 +302,42 @@ export default function VendorsPage() {
     onError: (e: Error) => toast({ title: "Could not save vendor", description: e.message, variant: "destructive" }),
   });
 
+  const deleteVendorMutation = useMutation({
+    mutationFn: async (id: number) => {
+      const r = await fetch(`/api/vendors/${id}`, { method: "DELETE" });
+      if (!r.ok) {
+        let msg = "Failed to delete vendor";
+        try {
+          const json = await r.json();
+          msg = typeof json.detail === "string"
+            ? json.detail
+            : json.message || "Failed to delete vendor";
+        } catch {}
+        throw new Error(msg);
+      }
+      return await r.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/vendors/paginated"] });
+      queryClient.invalidateQueries({ queryKey: [api.vendors.list.path] });
+      queryClient.invalidateQueries({ queryKey: ["/api/vendors"] });
+      toast({
+        title: "Vendor deleted successfully",
+        description: deletingVendor
+          ? `"${deletingVendor.name}" has been removed from active vendors.`
+          : undefined,
+      });
+      setDeletingVendor(null);
+    },
+    onError: (e: any) => {
+      toast({
+        title: "Could not delete vendor",
+        description: e?.message || "Failed to delete vendor",
+        variant: "destructive",
+      });
+    },
+  });
+
   const handleEditVendor = (vendor: any) => {
     setEditingVendorId(vendor.id);
     const pending = vendor.pendingBalance ?? vendor.pending_balance ?? 0;
@@ -422,6 +469,16 @@ export default function VendorsPage() {
                         </Button>
                         <Button size="icon" variant="ghost" className="h-8 w-8" onClick={() => handleEditVendor(v)} data-testid={`button-edit-vendor-${v.id}`}>
                           <Pencil className="h-4 w-4" />
+                        </Button>
+                        <Button
+                          size="icon"
+                          variant="ghost"
+                          className="h-8 w-8 text-destructive hover:text-destructive hover:bg-destructive/10"
+                          onClick={() => setDeletingVendor(v)}
+                          title="Delete vendor"
+                          data-testid={`button-delete-vendor-${v.id}`}
+                        >
+                          <Trash2 className="h-4 w-4" />
                         </Button>
                       </div>
                     </td>
@@ -810,6 +867,59 @@ export default function VendorsPage() {
           </div>
         </DialogContent>
       </Dialog>
+
+      <AlertDialog
+        open={Boolean(deletingVendor)}
+        onOpenChange={(open) => {
+          if (!open && !deleteVendorMutation.isPending) {
+            setDeletingVendor(null);
+          }
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete Vendor</AlertDialogTitle>
+            <AlertDialogDescription asChild>
+              <div className="space-y-2 text-sm text-muted-foreground">
+                <p>
+                  Are you sure you want to delete this vendor? They will be removed from active
+                  vendors, while all historical purchases and statements will be preserved.
+                </p>
+                {deletingVendor && (
+                  <div className="rounded-md border bg-muted/40 p-3 text-foreground space-y-1">
+                    <div>
+                      <span className="font-medium">Vendor Name: </span>
+                      <span className="font-semibold">{deletingVendor.name}</span>
+                    </div>
+                    <div>
+                      <span className="font-medium">Pending Balance: </span>
+                      <span className="font-mono font-semibold text-destructive">
+                        Rs. {Number(deletingVendor.pendingBalance ?? deletingVendor.pending_balance ?? 0).toFixed(2)}
+                      </span>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={deleteVendorMutation.isPending}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={deleteVendorMutation.isPending}
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              onClick={(e) => {
+                e.preventDefault();
+                if (deletingVendor && !deleteVendorMutation.isPending) {
+                  deleteVendorMutation.mutate(deletingVendor.id);
+                }
+              }}
+              data-testid="button-confirm-delete-vendor"
+            >
+              {deleteVendorMutation.isPending ? "Deleting..." : "Confirm Delete"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

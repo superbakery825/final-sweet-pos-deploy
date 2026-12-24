@@ -2178,7 +2178,12 @@ def _get_effective_monthly_salary_on_date(
 @router.get("/employees")
 def get_employees(db: Session = Depends(get_db)):
     from collections import defaultdict
-    employees = db.query(Employee).options(selectinload(Employee.salary_history)).all()
+    employees = (
+        db.query(Employee)
+        .filter(Employee.status != "deleted")
+        .options(selectinload(Employee.salary_history))
+        .all()
+    )
     if not employees:
         return []
 
@@ -2430,6 +2435,34 @@ def update_employee(id: int, employee: EmployeeUpdate, db: Session = Depends(get
     except IntegrityError:
         db.rollback()
         raise HTTPException(status_code=409, detail="An entry with this name already exists. Please use a unique name.")
+
+@router.delete("/employees/{id}", dependencies=[Depends(require_admin)])
+def delete_employee(id: int, request: Request = None, db: Session = Depends(get_db)):
+    from backend.security.audit import record_audit_log
+    from backend.api.auth import get_current_user
+    acting_user = get_current_user(request, db) if request else None
+
+    db_employee = db.query(Employee).filter(Employee.id == id).first()
+    if not db_employee:
+        raise HTTPException(status_code=404, detail="Employee not found")
+
+    prev_state = serialize_employee(db_employee)
+    db_employee.status = "deleted"
+
+    record_audit_log(
+        db=db,
+        operation_type="DEACTIVATE",
+        record_type="employee",
+        record_id=id,
+        acting_user=acting_user,
+        previous_state=prev_state,
+        financial_impact=float(db_employee.previous_balance or 0),
+        outcome="SUCCESS",
+        reason="Admin soft-deleted employee record; historical attendance and salary records preserved",
+        client_ip=request.client.host if request and request.client else None
+    )
+    db.commit()
+    return {"ok": True, "message": "Employee soft-deleted"}
 
 @router.get("/employees/{employee_id}/salary-history")
 def get_employee_salary_history(employee_id: int, db: Session = Depends(get_db)):

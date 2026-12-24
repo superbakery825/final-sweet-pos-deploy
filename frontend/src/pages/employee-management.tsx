@@ -8,6 +8,16 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -40,6 +50,7 @@ export default function EmployeeManagement() {
   const [draft, setDraft] = useState<AttendanceDraft>({});
   const [editDialogOpen, setEditDialogOpen] = useState(false);
   const [selectedEmployee, setSelectedEmployee] = useState<Employee | null>(null);
+  const [deletingEmployee, setDeletingEmployee] = useState<Employee | null>(null);
   const [originalSalary, setOriginalSalary] = useState("");
   const [salaryEffectiveDate, setSalaryEffectiveDate] = useState(format(new Date(), "yyyy-MM-dd"));
   const [salaryEffectiveDateTouched, setSalaryEffectiveDateTouched] = useState(false);
@@ -115,6 +126,42 @@ export default function EmployeeManagement() {
       toast({ title: "Employee updated" });
     },
     onError: (e: Error) => toast({ title: "Could not update employee", description: e.message, variant: "destructive" }),
+  });
+
+  const deleteEmployeeMutation = useMutation({
+    mutationFn: async (id: number) => {
+      const r = await fetch(`/api/employees/${id}`, { method: "DELETE" });
+      if (!r.ok) {
+        let msg = "Failed to delete employee";
+        try {
+          const json = await r.json();
+          msg = typeof json.detail === "string"
+            ? json.detail
+            : json.message || "Failed to delete employee";
+        } catch {}
+        throw new Error(msg);
+      }
+      return await r.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/employees"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/attendance"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/employees/payroll-summary"] });
+      toast({
+        title: "Employee deleted successfully",
+        description: deletingEmployee
+          ? `"${deletingEmployee.name}" has been removed from active employees.`
+          : undefined,
+      });
+      setDeletingEmployee(null);
+    },
+    onError: (e: any) => {
+      toast({
+        title: "Could not delete employee",
+        description: e?.message || "Failed to delete employee",
+        variant: "destructive",
+      });
+    },
   });
 
   const deleteSalaryMutation = useMutation({
@@ -674,6 +721,16 @@ export default function EmployeeManagement() {
                           <Button size="sm" variant="ghost" onClick={() => openEditDialog(emp)} data-testid={`button-edit-emp-${emp.id}`}>
                             <Pencil className="h-4 w-4" />
                           </Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            className="text-destructive hover:text-destructive hover:bg-destructive/10"
+                            onClick={() => setDeletingEmployee(emp)}
+                            title="Delete employee"
+                            data-testid={`button-delete-emp-${emp.id}`}
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </Button>
                           <Button size="sm" variant="outline" onClick={() => openPayDialog(emp)} data-testid={`button-pay-${emp.id}`}>
                             <Banknote className="h-4 w-4 mr-1" />
                             Pay
@@ -788,6 +845,57 @@ export default function EmployeeManagement() {
           </Card>
         </TabsContent>
       </Tabs>
+
+      <AlertDialog
+        open={Boolean(deletingEmployee)}
+        onOpenChange={(open) => {
+          if (!open && !deleteEmployeeMutation.isPending) {
+            setDeletingEmployee(null);
+          }
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete Employee</AlertDialogTitle>
+            <AlertDialogDescription asChild>
+              <div className="space-y-2 text-sm text-muted-foreground">
+                <p>
+                  Are you sure you want to delete this employee? They will be removed from active
+                  employees, while all historical attendance and salary records will be preserved.
+                </p>
+                {deletingEmployee && (
+                  <div className="rounded-md border bg-muted/40 p-3 text-foreground space-y-1">
+                    <div>
+                      <span className="font-medium">Employee Name: </span>
+                      <span className="font-semibold">{deletingEmployee.name}</span>
+                    </div>
+                    <div>
+                      <span className="font-medium">Designation: </span>
+                      <span className="font-semibold">{deletingEmployee.designation || "—"}</span>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={deleteEmployeeMutation.isPending}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={deleteEmployeeMutation.isPending}
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              onClick={(e) => {
+                e.preventDefault();
+                if (deletingEmployee && !deleteEmployeeMutation.isPending) {
+                  deleteEmployeeMutation.mutate(deletingEmployee.id);
+                }
+              }}
+              data-testid="button-confirm-delete-employee"
+            >
+              {deleteEmployeeMutation.isPending ? "Deleting..." : "Confirm Delete"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       <Dialog open={!!salaryToDelete} onOpenChange={(open) => { if (!open) setSalaryToDelete(null); }}>
         <DialogContent>

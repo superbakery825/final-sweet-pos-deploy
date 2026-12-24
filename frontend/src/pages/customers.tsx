@@ -5,11 +5,21 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Badge } from "@/components/ui/badge";
 import { api } from "@shared/routes";
 import { queryClient, apiRequest } from "@/lib/queryClient";
-import { Pencil, Users, FileText, Download, Search, BookOpen, ChevronLeft, ChevronRight } from "lucide-react";
+import { Pencil, Trash2, Users, FileText, Download, Search, BookOpen, ChevronLeft, ChevronRight } from "lucide-react";
 import { format } from "date-fns";
 import { useToast } from "@/hooks/use-toast";
 import jsPDF from "jspdf";
@@ -19,6 +29,7 @@ export default function CustomersPage() {
   const { toast } = useToast();
   const [showDialog, setShowDialog] = useState(false);
   const [editingId, setEditingId] = useState<number | null>(null);
+  const [deletingCustomer, setDeletingCustomer] = useState<any>(null);
   const [formData, setFormData] = useState({ name: "", phone: "", address: "", type: "customer", pendingBalance: "0", priceGroupId: "" });
 
   const [searchQuery, setSearchQuery] = useState("");
@@ -247,6 +258,42 @@ export default function CustomersPage() {
     },
   });
 
+  const deleteMutation = useMutation({
+    mutationFn: async (id: number) => {
+      const r = await fetch(`/api/customers/${id}`, { method: "DELETE" });
+      if (!r.ok) {
+        let msg = "Failed to delete customer";
+        try {
+          const json = await r.json();
+          msg = typeof json.detail === "string"
+            ? json.detail
+            : json.message || "Failed to delete customer";
+        } catch {}
+        throw new Error(msg);
+      }
+      return await r.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/customers/paginated"] });
+      queryClient.invalidateQueries({ queryKey: [api.customers.list.path] });
+      queryClient.invalidateQueries({ queryKey: ["/api/customers"] });
+      toast({
+        title: "Customer deleted successfully",
+        description: deletingCustomer
+          ? `"${deletingCustomer.name}" has been removed from active customers.`
+          : undefined,
+      });
+      setDeletingCustomer(null);
+    },
+    onError: (e: any) => {
+      toast({
+        title: "Could not delete customer",
+        description: e?.message || "Failed to delete customer",
+        variant: "destructive",
+      });
+    },
+  });
+
   const handleEdit = (customer: any) => {
     setEditingId(customer.id);
     const pending = customer.pendingBalance ?? customer.pending_balance ?? 0;
@@ -434,6 +481,16 @@ export default function CustomersPage() {
                       </Button>
                       <Button size="icon" variant="ghost" onClick={() => handleEdit(cust)} data-testid={`button-edit-customer-${cust.id}`}>
                         <Pencil className="w-4 h-4" />
+                      </Button>
+                      <Button
+                        size="icon"
+                        variant="ghost"
+                        className="text-destructive hover:text-destructive hover:bg-destructive/10"
+                        onClick={() => setDeletingCustomer(cust)}
+                        title="Delete customer"
+                        data-testid={`button-delete-customer-${cust.id}`}
+                      >
+                        <Trash2 className="w-4 h-4" />
                       </Button>
                     </div>
                   </td>
@@ -859,6 +916,59 @@ export default function CustomersPage() {
           </div>
         </DialogContent>
       </Dialog>
+
+      <AlertDialog
+        open={Boolean(deletingCustomer)}
+        onOpenChange={(open) => {
+          if (!open && !deleteMutation.isPending) {
+            setDeletingCustomer(null);
+          }
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete Customer</AlertDialogTitle>
+            <AlertDialogDescription asChild>
+              <div className="space-y-2 text-sm text-muted-foreground">
+                <p>
+                  Are you sure you want to delete this customer? They will be removed from active
+                  customers, while all historical sales and statements will be preserved.
+                </p>
+                {deletingCustomer && (
+                  <div className="rounded-md border bg-muted/40 p-3 text-foreground space-y-1">
+                    <div>
+                      <span className="font-medium">Customer Name: </span>
+                      <span className="font-semibold">{deletingCustomer.name}</span>
+                    </div>
+                    <div>
+                      <span className="font-medium">Pending Balance: </span>
+                      <span className="font-mono font-semibold text-destructive">
+                        Rs. {Number(deletingCustomer.pendingBalance ?? deletingCustomer.pending_balance ?? 0).toFixed(2)}
+                      </span>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={deleteMutation.isPending}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={deleteMutation.isPending}
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              onClick={(e) => {
+                e.preventDefault();
+                if (deletingCustomer && !deleteMutation.isPending) {
+                  deleteMutation.mutate(deletingCustomer.id);
+                }
+              }}
+              data-testid="button-confirm-delete-customer"
+            >
+              {deleteMutation.isPending ? "Deleting..." : "Confirm Delete"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }
