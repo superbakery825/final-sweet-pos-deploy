@@ -636,7 +636,7 @@ export default function BankAccountsPage() {
                   <div>
                     <div className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Total Inflow / Credit</div>
                     <div className="text-2xl font-bold text-emerald-600 mt-1">
-                      Rs. {statement.reduce((sum: number, tx: any) => sum + Number(tx.credit || 0), 0).toFixed(2)}
+                      Rs. {(statementResponse?.periodCredit ?? 0).toFixed(2)}
                     </div>
                     <div className="text-[11px] text-muted-foreground mt-0.5">
                       Deposits & receipts in period
@@ -655,7 +655,7 @@ export default function BankAccountsPage() {
                   <div>
                     <div className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Total Outflow / Debit</div>
                     <div className="text-2xl font-bold text-rose-600 mt-1">
-                      Rs. {statement.reduce((sum: number, tx: any) => sum + Number(tx.debit || 0), 0).toFixed(2)}
+                      Rs. {(statementResponse?.periodDebit ?? 0).toFixed(2)}
                     </div>
                     <div className="text-[11px] text-muted-foreground mt-0.5">
                       Withdrawals & payments in period
@@ -775,13 +775,13 @@ export default function BankAccountsPage() {
                   <TableFooter className="bg-muted/50 font-bold border-t-2">
                     <TableRow>
                       <TableCell colSpan={3} className="text-left py-3 font-bold text-foreground">
-                        Total Period Summary ({statement.length} Transactions)
+                        Total Period Summary ({statementTotal} Transactions)
                       </TableCell>
                       <TableCell className="text-right text-red-600 font-mono">
-                        Rs. {statement.reduce((sum: number, tx: any) => sum + Number(tx.debit || 0), 0).toFixed(2)}
+                        Rs. {(statementResponse?.periodDebit ?? 0).toFixed(2)}
                       </TableCell>
                       <TableCell className="text-right text-green-600 font-mono">
-                        Rs. {statement.reduce((sum: number, tx: any) => sum + Number(tx.credit || 0), 0).toFixed(2)}
+                        Rs. {(statementResponse?.periodCredit ?? 0).toFixed(2)}
                       </TableCell>
                       <TableCell className="text-right font-mono text-foreground">
                         Rs. {(

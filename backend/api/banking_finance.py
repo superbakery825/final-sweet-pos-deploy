@@ -256,6 +256,45 @@ def create_transfer(data: Dict[str, Any], db: Session = Depends(get_db)):
 # 5. Finance Statement
 # ==========================================
 
+def _classify_statement_tx(tx) -> tuple[float, float, float]:
+    # In Cash / Bank statement conventions:
+    # Outflow (withdrawal / payment / salary / expense / purchase / sale_return) -> Debit (-amt)
+    # Inflow (deposit / sale / customer_receipt / purchase_return) -> Credit (+amt)
+    amt = float(tx.amount or 0)
+    tx_type_lower = (tx.transaction_type or "").lower()
+    entry_side = (getattr(tx, "entry_side", None) or "").strip().lower()
+    notes_upper = f"{tx.notes or ''} {tx.description or ''}".upper()
+
+    if tx_type_lower in ["salary", "expense", "purchase", "vendor_payment", "sale_return", "transfer_out"]:
+        is_inflow = False
+    elif tx_type_lower in ["sale", "customer_receipt", "purchase_return", "transfer_in"]:
+        is_inflow = True
+    elif tx_type_lower == "journal_entry":
+        if entry_side in ("debit", "credit"):
+            is_inflow = entry_side == "debit"
+        else:
+            is_inflow = amt > 0 or ("DEBIT:" in notes_upper and amt >= 0)
+    elif tx_type_lower in ["customer_journal", "vendor_journal"]:
+        # For party journals with cash/bank offset: DEBIT party = cash/bank paid out; CREDIT party = cash/bank received in
+        if entry_side in ("debit", "credit"):
+            is_inflow = entry_side == "credit"
+        else:
+            is_inflow = "DEBIT" not in notes_upper
+    elif tx_type_lower == "bank_adjustment":
+        if entry_side in ("debit", "credit"):
+            is_inflow = entry_side == "credit"
+        else:
+            is_inflow = "DELTA: -" not in notes_upper and ":-" not in notes_upper.replace(" ", "") and amt >= 0
+    else:
+        is_inflow = amt >= 0
+
+    abs_amt = abs(amt)
+    debit_val = 0.0 if is_inflow else abs_amt
+    credit_val = abs_amt if is_inflow else 0.0
+    signed_amt = abs_amt if is_inflow else -abs_amt
+    return debit_val, credit_val, signed_amt
+
+
 @router.get("/finance/statement")
 def get_statement(
     bank_account_id: Optional[str] = Query(None, alias="bankAccountId"),
@@ -380,40 +419,7 @@ def get_statement(
         elif not desc:
             desc = (tx.transaction_type or "Transaction").replace('_', ' ').capitalize()
 
-        # In Cash / Bank statement conventions:
-        # Outflow (withdrawal / payment / salary / expense / purchase / sale_return) -> Debit (-amt)
-        # Inflow (deposit / sale / customer_receipt / purchase_return) -> Credit (+amt)
-        tx_type_lower = (tx.transaction_type or "").lower()
-        entry_side = (getattr(tx, "entry_side", None) or "").strip().lower()
-        notes_upper = f"{tx.notes or ''} {tx.description or ''}".upper()
-
-        if tx_type_lower in ["salary", "expense", "purchase", "vendor_payment", "sale_return", "transfer_out"]:
-            is_inflow = False
-        elif tx_type_lower in ["sale", "customer_receipt", "purchase_return", "transfer_in"]:
-            is_inflow = True
-        elif tx_type_lower == "journal_entry":
-            if entry_side in ("debit", "credit"):
-                is_inflow = entry_side == "debit"
-            else:
-                is_inflow = amt > 0 or ("DEBIT:" in notes_upper and amt >= 0)
-        elif tx_type_lower in ["customer_journal", "vendor_journal"]:
-            # For party journals with cash/bank offset: DEBIT party = cash/bank paid out; CREDIT party = cash/bank received in
-            if entry_side in ("debit", "credit"):
-                is_inflow = entry_side == "credit"
-            else:
-                is_inflow = "DEBIT" not in notes_upper
-        elif tx_type_lower == "bank_adjustment":
-            if entry_side in ("debit", "credit"):
-                is_inflow = entry_side == "credit"
-            else:
-                is_inflow = "DELTA: -" not in notes_upper and ":-" not in notes_upper.replace(" ", "") and amt >= 0
-        else:
-            is_inflow = amt >= 0
-
-        abs_amt = abs(amt)
-        debit_val = 0.0 if is_inflow else abs_amt
-        credit_val = abs_amt if is_inflow else 0.0
-        signed_amt = abs_amt if is_inflow else -abs_amt
+        debit_val, credit_val, signed_amt = _classify_statement_tx(tx)
 
         result.append({
             "id": tx.id,
@@ -449,8 +455,12 @@ def get_statement(
             account_name = ba.bank_name
             account_number = ba.account_number
 
-    total_credit = sum(float(item.get("credit", 0) or 0) for item in result)
-    total_debit = sum(float(item.get("debit", 0) or 0) for item in result)
+    total_credit = 0.0
+    total_debit = 0.0
+    for period_tx in query.all():
+        d_val, c_val, _ = _classify_statement_tx(period_tx)
+        total_debit += d_val
+        total_credit += c_val
 
     return {
         "items": result,
